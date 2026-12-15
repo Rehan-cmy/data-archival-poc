@@ -5,6 +5,9 @@ export interface NavItem {
   emptyHint: string
 }
 
+/** Paths whose page has real content (T17+), so the shell empty state is not expected there. */
+export const REAL_PAGE_PATHS: readonly string[] = ['/connections', '/organisations']
+
 export const NAV_ITEMS: readonly NavItem[] = [
   { path: '/', label: 'Dashboard', emptyTitle: 'No activity yet', emptyHint: 'Run an archive to see a summary here.' },
   { path: '/connections', label: 'Connections', emptyTitle: 'No connections', emptyHint: 'Connections are loaded from config/connections.yml.' },

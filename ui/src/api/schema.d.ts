@@ -3,10 +3,230 @@
  * Do not make direct changes to the file.
  */
 
-export type paths = Record<string, never>;
+export interface paths {
+    "/api/v1/environments/{environmentId}/org-sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/databases/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/storage-locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["storageLocations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/environments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["environments"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/environments/{id}/databases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["databases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/environments/{environmentId}/org-tree": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["tree"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/environments/{environmentId}/org-sync-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["runs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+}
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: never;
+    schemas: {
+        EntityCounts: {
+            /** Format: int32 */
+            inserted?: number;
+            /** Format: int32 */
+            updated?: number;
+            /** Format: int32 */
+            deactivated?: number;
+            /** Format: int32 */
+            reactivated?: number;
+            /** Format: int32 */
+            unchanged?: number;
+        };
+        RunView: {
+            /** Format: int64 */
+            id?: number;
+            /** Format: int64 */
+            environmentId?: number;
+            status?: string;
+            /** Format: date-time */
+            startedAt?: string;
+            /** Format: date-time */
+            finishedAt?: string;
+            counts?: {
+                [key: string]: components["schemas"]["EntityCounts"];
+            };
+            /** Format: int32 */
+            totalChanges?: number;
+            /** Format: int32 */
+            orphans?: number;
+            error?: string;
+        };
+        ConnectionTestResult: {
+            reachable?: boolean;
+            serverVersion?: string;
+            replicaSet?: string;
+            canWrite?: boolean;
+            reason?: string;
+        };
+        StorageView: {
+            /** Format: int64 */
+            id?: number;
+            name?: string;
+            root?: string;
+            absolutePath?: string;
+            active?: boolean;
+        };
+        EnvironmentView: {
+            /** Format: int64 */
+            id?: number;
+            code?: string;
+            name?: string;
+            active?: boolean;
+        };
+        DatabaseView: {
+            /** Format: int64 */
+            id?: number;
+            /** Format: int64 */
+            environmentId?: number;
+            name?: string;
+            /** @enum {string} */
+            role?: "CORE_ORG" | "SOURCE" | "RESTORE_TARGET";
+            /** @enum {string} */
+            type?: "POSTGRESQL" | "MONGODB";
+            active?: boolean;
+            options?: {
+                [key: string]: Record<string, never>;
+            };
+        };
+        BusinessNode: {
+            /** Format: int64 */
+            id?: number;
+            name?: string;
+            identifier?: string;
+            active?: boolean;
+            tags?: string[];
+            sites?: components["schemas"]["SiteNode"][];
+        };
+        CustomerNode: {
+            /** Format: int64 */
+            id?: number;
+            name?: string;
+            active?: boolean;
+            tags?: string[];
+            businesses?: components["schemas"]["BusinessNode"][];
+        };
+        SiteNode: {
+            /** Format: int64 */
+            id?: number;
+            name?: string;
+            aliasname?: string;
+            active?: boolean;
+            /** Format: int64 */
+            regionId?: number;
+            regionName?: string;
+            timeZone?: string;
+            isLab?: boolean;
+            isExternalClinic?: boolean;
+            tags?: string[];
+        };
+        TreeView: {
+            /** Format: int64 */
+            environmentId?: number;
+            /** Format: date-time */
+            lastSuccessfulSyncAt?: string;
+            customers?: components["schemas"]["CustomerNode"][];
+        };
+    };
     responses: never;
     parameters: never;
     requestBodies: never;
@@ -14,4 +234,157 @@ export interface components {
     pathItems: never;
 }
 export type $defs = Record<string, never>;
-export type operations = Record<string, never>;
+export interface operations {
+    sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                environmentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RunView"];
+                };
+            };
+        };
+    };
+    test: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConnectionTestResult"];
+                };
+            };
+        };
+    };
+    storageLocations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["StorageView"][];
+                };
+            };
+        };
+    };
+    environments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["EnvironmentView"][];
+                };
+            };
+        };
+    };
+    databases: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["DatabaseView"][];
+                };
+            };
+        };
+    };
+    tree: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                environmentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["TreeView"];
+                };
+            };
+        };
+    };
+    runs: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                environmentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RunView"][];
+                };
+            };
+        };
+    };
+}
