@@ -1,5 +1,6 @@
 package com.lifetrenz.darp.web;
 
+import com.lifetrenz.darp.catalog.SourceUnavailableException;
 import com.lifetrenz.darp.org.ConflictException;
 import com.lifetrenz.darp.org.OrgSyncFailedException;
 import com.lifetrenz.darp.org.UnprocessableException;
@@ -44,6 +45,14 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, e.getMessage());
         p.setTitle("Org sync failed");
         p.setProperty("runId", e.runId());
+        return p;
+    }
+
+    @ExceptionHandler(SourceUnavailableException.class)
+    ProblemDetail sourceUnavailable(SourceUnavailableException e) {
+        LOG.warn("Source read failed ({})", e.getCause() == null ? "unknown" : e.getCause().getClass().getName());
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, e.getMessage());
+        p.setTitle("Source unavailable");
         return p;
     }
 
