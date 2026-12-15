@@ -1,5 +1,8 @@
 package com.lifetrenz.darp.web;
 
+import com.lifetrenz.darp.org.ConflictException;
+import com.lifetrenz.darp.org.OrgSyncFailedException;
+import com.lifetrenz.darp.org.UnprocessableException;
 import com.lifetrenz.darp.registry.NotFoundException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +22,28 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail notFound(NotFoundException e) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.NOT_FOUND, e.getMessage());
         p.setTitle("Not Found");
+        return p;
+    }
+
+    @ExceptionHandler(ConflictException.class)
+    ProblemDetail conflict(ConflictException e) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT, e.getMessage());
+        p.setTitle("Conflict");
+        return p;
+    }
+
+    @ExceptionHandler(UnprocessableException.class)
+    ProblemDetail unprocessable(UnprocessableException e) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
+        p.setTitle("Unprocessable Entity");
+        return p;
+    }
+
+    @ExceptionHandler(OrgSyncFailedException.class)
+    ProblemDetail syncFailed(OrgSyncFailedException e) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, e.getMessage());
+        p.setTitle("Org sync failed");
+        p.setProperty("runId", e.runId());
         return p;
     }
 

@@ -32,7 +32,7 @@ public class SourceConnectionFactory implements DisposableBean {
         this(props.connectionTimeoutMs());
     }
 
-    SourceConnectionFactory(int timeoutMs) {
+    public SourceConnectionFactory(int timeoutMs) {
         this.timeoutMs = timeoutMs;
     }
 

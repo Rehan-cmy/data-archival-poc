@@ -14,15 +14,15 @@ public class RegistryService {
 
     private final RegistryRepository repository;
     private final ConnectionsConfig config;
-    private final EnvSource env;
+    private final ConnectionResolver resolver;
     private final Path baseDir;
     private final Map<DatabaseType, ConnectionTester> testers = new java.util.EnumMap<>(DatabaseType.class);
 
-    public RegistryService(RegistryRepository repository, ConnectionsConfig config, EnvSource env,
+    public RegistryService(RegistryRepository repository, ConnectionsConfig config, ConnectionResolver resolver,
                            DarpProperties props, List<ConnectionTester> testers) {
         this.repository = repository;
         this.config = config;
-        this.env = env;
+        this.resolver = resolver;
         this.baseDir = Path.of(props.baseDir());
         testers.forEach(t -> this.testers.put(t.type(), t));
     }
@@ -54,18 +54,11 @@ public class RegistryService {
         }
         ResolvedConnection resolved;
         try {
-            resolved = resolve(row.id(), entry.get());
+            resolved = resolver.resolve(row);
         } catch (Placeholders.MissingVariableException e) {
             return ConnectionTestResult.unreachable("environment variable " + e.variable() + " is not set");
         }
         return testers.get(row.type()).test(resolved);
-    }
-
-    private ResolvedConnection resolve(long id, ConnectionsConfig.DatabaseEntry d) {
-        return new ResolvedConnection(id, d.name(), d.role(), d.type(),
-                Placeholders.resolve(d.url(), env), Placeholders.resolve(d.username(), env),
-                Placeholders.resolve(d.password(), env), Placeholders.resolve(d.uri(), env),
-                Placeholders.resolve(d.database(), env));
     }
 
     static Views.DatabaseView view(RegistryRepository.DatabaseRow row) {
