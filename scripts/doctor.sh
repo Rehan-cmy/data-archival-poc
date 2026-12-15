@@ -37,5 +37,15 @@ docker_free="$(free_gb "/$docker_drive")"
 if [ "${repo_free:-0}" -ge 10 ]; then pass "repo drive has ${repo_free} GB free (need 10)"; else bad "repo drive has ${repo_free:-?} GB free (need 10)"; fi
 if [ "${docker_free:-0}" -ge 10 ]; then pass "docker drive (${docker_drive}:) has ${docker_free} GB free (need 10)"; else bad "docker drive (${docker_drive}:) has ${docker_free:-?} GB free (need 10)"; fi
 
+dit_rows="${SEED_DIT_ROWS:-$(tr -d '\r' < .env 2>/dev/null | sed -n 's/^SEED_DIT_ROWS=//p' | head -1)}"
+dit_rows="${dit_rows:-2000000}"
+if ! [[ "$dit_rows" =~ ^[1-9][0-9]{0,7}$ ]] || [ "$dit_rows" -gt 12000000 ]; then
+  bad "SEED_DIT_ROWS must be a whole number from 1 to 12000000"
+elif [ "$dit_rows" -gt 2000000 ]; then
+  if [ "${docker_free:-0}" -ge 40 ]; then pass "SEED_DIT_ROWS above 2M and the docker drive has ${docker_free} GB free (need 40)"; else bad "SEED_DIT_ROWS above 2M needs 40 GB free on the docker drive (has ${docker_free:-?})"; fi
+else
+  pass "SEED_DIT_ROWS within the default size"
+fi
+
 if [ "$fail" -eq 0 ]; then echo "doctor: all checks passed"; else echo "doctor: FAILED"; fi
 exit "$fail"

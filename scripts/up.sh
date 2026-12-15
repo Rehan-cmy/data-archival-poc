@@ -41,6 +41,24 @@ tgt_sql postgres 01-target-roles.sql
 tgt_sql ipd_restore 20-ipd-defined.sql
 tgt_sql ipd_restore 32-grants-restorer.sql
 
+echo "== source postgres: seed ipd (skipped when activity_audit already has rows; one transaction, all or nothing)"
+dit_rows="${SEED_DIT_ROWS:-$(tr -d '\r' < .env | sed -n 's/^SEED_DIT_ROWS=//p' | head -1)}"
+dit_rows="${dit_rows:-2000000}"
+# whole number 1..12,000,000 without leading zeros (12M is the plan's large option)
+if ! [[ "$dit_rows" =~ ^[1-9][0-9]{0,7}$ ]] || [ "$dit_rows" -gt 12000000 ]; then
+  echo "SEED_DIT_ROWS must be a whole number from 1 to 12000000"; exit 1
+fi
+seeded="$(docker exec -i darp-source-pg psql -qtA -v ON_ERROR_STOP=1 -U darp_admin -d ipd -c 'select exists (select 1 from activity_audit)')" \
+  || { echo "could not check whether ipd is seeded; not seeding"; exit 1; }
+if [ "$seeded" = "t" ]; then
+  echo "ipd already seeded; skipping (a changed SEED_DIT_ROWS is ignored until scripts/reset.sh reseeds)"
+elif [ "$seeded" = "f" ]; then
+  echo "seeding ipd: 200000 activity_audit, ${dit_rows} discount_item_transaction (this can take a few minutes)"
+  docker exec -i darp-source-pg psql -q -1 -v ON_ERROR_STOP=1 -v dit_rows="$dit_rows" -U darp_admin -d ipd -f /fixtures/pg/40-seed-ipd.sql >/dev/null
+else
+  echo "unexpected answer while checking whether ipd is seeded; not seeding"; exit 1
+fi
+
 echo "== mongo: seed (skipped when the marker exists)"
 mongo_js 20-seed-api-audit-log.js
 
