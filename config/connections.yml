@@ -1,0 +1,17 @@
+# Connections for the local fixtures (plan section 3.1). Passwords are ${VAR} placeholders resolved
+# from the process environment, then .env; they are never stored or logged.
+storage:
+  - name: local-default
+    root: ./data/archive
+environments:
+  - code: local
+    name: Local fixtures
+    databases:
+      - { name: core,                 role: CORE_ORG,       type: POSTGRESQL, url: "jdbc:postgresql://127.0.0.1:55433/core",        username: darp_reader,   password: "${LOCAL_SOURCE_PG_PASSWORD}" }
+      - { name: ipd-service,          role: SOURCE,         type: POSTGRESQL, url: "jdbc:postgresql://127.0.0.1:55433/ipd",         username: darp_reader,   password: "${LOCAL_SOURCE_PG_PASSWORD}" }
+      - { name: ipd-clinical,         role: SOURCE,         type: MONGODB,    uri: "mongodb://darp_reader:${LOCAL_MONGO_PASSWORD}@127.0.0.1:57017/?replicaSet=rs0&authSource=admin",   database: LTHS-IPD-CLINICAL }
+      # Test-only (assumption to confirm with the plan's author): proves writable-account detection (FR-03).
+      # Role SOURCE, so the app still opens it read-only and activation (T07) will reject it as a source.
+      - { name: ipd-writer-test,      role: SOURCE,         type: POSTGRESQL, url: "jdbc:postgresql://127.0.0.1:55433/ipd",         username: darp_writer_test, password: "${LOCAL_WRITER_TEST_PG_PASSWORD}" }
+      - { name: ipd-restore,          role: RESTORE_TARGET, type: POSTGRESQL, url: "jdbc:postgresql://127.0.0.1:55434/ipd_restore", username: darp_restorer, password: "${LOCAL_TARGET_PG_PASSWORD}" }
+      - { name: ipd-clinical-restore, role: RESTORE_TARGET, type: MONGODB,    uri: "mongodb://darp_restorer:${LOCAL_MONGO_PASSWORD}@127.0.0.1:57017/?replicaSet=rs0&authSource=admin", database: LTHS-IPD-CLINICAL-RESTORE }
