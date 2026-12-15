@@ -5,12 +5,20 @@ server:
 spring:
   application:
     name: darp
+  autoconfigure:
+    # The driver is used directly through SourceConnectionFactory (one client per configured URI).
+    # Spring's default client would connect to localhost:27017, which is not a fixture.
+    exclude:
+      - org.springframework.boot.autoconfigure.mongo.MongoAutoConfiguration
   flyway:
     schemas: darp
     default-schema: darp
     create-schemas: true
 
 management:
+  health:
+    mongo:
+      enabled: false
   endpoints:
     web:
       exposure:

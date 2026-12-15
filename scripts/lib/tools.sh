@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # Tool shims for Git Bash on Windows (plan 4.3). Source this file; do not execute it.
 # Container names: darp-meta-pg, darp-source-pg, darp-target-pg, darp-mongo.
-# Passwords are never passed on a command line here; containers use their own trust/env setup.
+# Postgres shims use the container's local socket (no password). The mongosh shim authenticates as the
+# setup user with LOCAL_MONGO_PASSWORD, which must be exported in the calling shell; the value is read
+# inside the container, never placed on the host command line.
+export MSYS_NO_PATHCONV=1
 
 psql_src()  { docker exec -i darp-source-pg psql "$@"; }
 psql_tgt()  { docker exec -i darp-target-pg psql "$@"; }
 psql_meta() { docker exec -i darp-meta-pg psql "$@"; }
 
-mongosh() { docker exec -i darp-mongo mongosh --quiet "$@"; }
+mongosh() {
+  docker exec -i -e LOCAL_MONGO_PASSWORD darp-mongo sh -c \
+    'exec mongosh --quiet --port 57017 -u darp_root -p "$LOCAL_MONGO_PASSWORD" --authenticationDatabase admin "$@"' sh "$@"
+}
 
 jq() {
   if command -v jq.exe >/dev/null 2>&1; then

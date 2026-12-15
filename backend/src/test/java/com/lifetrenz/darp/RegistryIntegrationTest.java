@@ -168,6 +168,15 @@ class RegistryIntegrationTest {
         return json.readTree(r.getBody());
     }
 
+    @Autowired
+    private org.springframework.context.ApplicationContext context;
+
+    @Test
+    void noDefaultMongoClientIsCreated() {
+        // Spring's default client would connect to localhost:27017, i.e. to whatever Mongo the developer runs.
+        assertThat(context.getBeanNamesForType(com.mongodb.client.MongoClient.class)).isEmpty();
+    }
+
     @Test
     void healthIsUpWithTheMetadataDatabase() {
         ResponseEntity<String> response = rest.getForEntity("/actuator/health", String.class);

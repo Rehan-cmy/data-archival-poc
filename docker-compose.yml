@@ -1,0 +1,74 @@
+# Local fixtures for the data archival POC (plan section 5.1). Everything binds to 127.0.0.1.
+# Named volumes for data; only ./fixtures is bind-mounted (read-only). Passwords come from .env.
+name: darp
+
+services:
+  darp-meta-pg:
+    image: postgres:16-alpine
+    container_name: darp-meta-pg
+    environment:
+      POSTGRES_USER: darp
+      POSTGRES_DB: darp
+      POSTGRES_PASSWORD: ${LOCAL_META_PG_PASSWORD:?set LOCAL_META_PG_PASSWORD in .env}
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: ["darp-meta-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U darp -d darp"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  darp-source-pg:
+    image: postgres:16-alpine
+    container_name: darp-source-pg
+    command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements"]
+    environment:
+      POSTGRES_USER: darp_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${LOCAL_SOURCE_PG_PASSWORD:?set LOCAL_SOURCE_PG_PASSWORD in .env}
+    ports: ["127.0.0.1:55433:5432"]
+    volumes: ["darp-source-data:/var/lib/postgresql/data", "./fixtures:/fixtures:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U darp_admin -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  darp-target-pg:
+    image: postgres:16-alpine
+    container_name: darp-target-pg
+    environment:
+      POSTGRES_USER: darp_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD: ${LOCAL_TARGET_PG_PASSWORD:?set LOCAL_TARGET_PG_PASSWORD in .env}
+    ports: ["127.0.0.1:55434:5432"]
+    volumes: ["darp-target-data:/var/lib/postgresql/data", "./fixtures:/fixtures:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U darp_admin -d postgres"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  darp-mongo:
+    image: mongo:7
+    container_name: darp-mongo
+    # Keyfile is generated inside the container into a named volume: NTFS cannot hold the required 400 mode.
+    command: >
+      bash -c "[ -f /keyfile/key ] || (openssl rand -base64 756 > /keyfile/key);
+               chmod 400 /keyfile/key; chown mongodb:mongodb /keyfile/key;
+               exec mongod --replSet rs0 --port 57017 --bind_ip_all --keyFile /keyfile/key"
+    ports: ["127.0.0.1:57017:57017"]
+    volumes: ["darp-mongo-data:/data/db", "darp-mongo-key:/keyfile", "./fixtures:/fixtures:ro"]
+    healthcheck:
+      test: ["CMD-SHELL", "mongosh --port 57017 --quiet --eval \"db.adminCommand('ping').ok\" | grep -q 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+      start_period: 5s
+
+volumes:
+  darp-meta-data:
+  darp-source-data:
+  darp-target-data:
+  darp-mongo-data:
+  darp-mongo-key:
