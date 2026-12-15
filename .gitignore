@@ -1,0 +1,12 @@
+data/
+.env
+target/
+node_modules/
+*.log
+backend.pid
+dist/
+
+# Playwright
+ui/test-results/
+ui/playwright-report/
+*.tsbuildinfo
