@@ -51,6 +51,12 @@ public final class SnapshotIdentifiers {
         return column(primaryKey.get(0));
     }
 
+    /** Whether both describe the same table: schema, name, column set and primary key. */
+    public boolean describesSameTable(SnapshotIdentifiers other) {
+        return schema.equals(other.schema) && table.equals(other.table) && columns.equals(other.columns)
+                && primaryKey.equals(other.primaryKey);
+    }
+
     static String quote(String identifier) {
         return '"' + identifier.replace("\"", "\"\"") + '"';
     }
