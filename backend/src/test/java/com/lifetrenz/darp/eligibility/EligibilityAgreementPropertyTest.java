@@ -74,6 +74,11 @@ class EligibilityAgreementPropertyTest {
     static final List<String> INSTANT_FIELDS = List.of("s", "b", "n", "amt", "tstz");
     static final List<String> ZONE_LESS_FIELDS = List.of("s", "b", "n", "amt", "tstz", "ts", "d");
 
+    static final double[] NON_FINITE = {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY};
+    /** What a generated instant holds for PostgreSQL's 'infinity' and '-infinity'. */
+    static final Instant PG_INFINITY = OffsetDateTime.MAX.toInstant();
+    static final Instant PG_MINUS_INFINITY = OffsetDateTime.MIN.toInstant();
+
     static PostgreSQLContainer<?> postgres;
     static GenericContainer<?> mongo;
     static Connection pg;
@@ -142,8 +147,10 @@ class EligibilityAgreementPropertyTest {
         assertThat(runPg(c)).as("PostgreSQL, case seed %d", caseSeed).isEqualTo(expected);
 
         // The same rule over the MongoDB shape (same field names), the same records as documents.
-        Case m = c.on(MONGO_SHAPE);
-        assertThat(runMongo(m, m.documents(false))).as("MongoDB, case seed %d", caseSeed).isEqualTo(expected);
+        // MongoDB has no infinite date, so it gets the records without one.
+        Case m = c.withoutInfiniteInstants().on(MONGO_SHAPE);
+        assertThat(runMongo(m, m.documents(false))).as("MongoDB, case seed %d", caseSeed)
+                .isEqualTo(c.withoutInfiniteInstants().expected());
         // Documents of shapes PostgreSQL cannot hold: MongoDB against the in-memory predicate on the document itself.
         List<Document> poisoned = m.documents(true);
         assertThat(runMongo(m, poisoned)).as("MongoDB poisoned, case seed %d", caseSeed).isEqualTo(m.expected(poisoned));
@@ -182,6 +189,19 @@ class EligibilityAgreementPropertyTest {
         for (Condition condition : c.resolved.rule().definition().conditions()) {
             Statistics.label("condition").collect(condition.field() + " " + condition.operator());
         }
+        for (Map<String, Object> rec : c.records) {
+            if (rec.get("amt") instanceof Double) {
+                Statistics.label("special value").collect("non-finite number");
+            }
+            if (PG_INFINITY.equals(rec.get("tstz")) || PG_MINUS_INFINITY.equals(rec.get("tstz"))
+                    || LocalDate.MAX.equals(rec.get("d")) || LocalDateTime.MIN.equals(rec.get("ts"))) {
+                Statistics.label("special value").collect("infinite date");
+            }
+        }
+        Statistics.label("special value").coverage(coverage -> {
+            coverage.check("non-finite number").count(n -> n > 0);
+            coverage.check("infinite date").count(n -> n > 0);
+        });
         Statistics.label("condition").coverage(coverage -> fields.forEach(
                 field -> operators(field).forEach(op -> coverage.check(field + " " + op).count(n -> n > 0))));
         ZonedDateTime cutoff = c.resolved.cutoff();
@@ -209,7 +229,9 @@ class EligibilityAgreementPropertyTest {
                 ins.setLong(1, (Long) rec.get("id"));
                 ins.setObject(2, rec.get("ts"));
                 Instant tstz = (Instant) rec.get("tstz");
-                ins.setObject(3, tstz == null ? null : OffsetDateTime.ofInstant(tstz, ZoneOffset.UTC), java.sql.Types.TIMESTAMP_WITH_TIMEZONE);
+                OffsetDateTime stored = tstz == null ? null : tstz.equals(PG_INFINITY) ? OffsetDateTime.MAX
+                        : tstz.equals(PG_MINUS_INFINITY) ? OffsetDateTime.MIN : OffsetDateTime.ofInstant(tstz, ZoneOffset.UTC);
+                ins.setObject(3, stored, java.sql.Types.TIMESTAMP_WITH_TIMEZONE);
                 ins.setObject(4, rec.get("d"));
                 ins.setObject(5, rec.get("cust"));
                 ins.setObject(6, rec.get("biz"));
@@ -265,7 +287,9 @@ class EligibilityAgreementPropertyTest {
 
     /** A value MongoDB can hold and a PostgreSQL column cannot, built around the real one where it has one. */
     static Object poison(SplittableRandom r, Object value) {
-        return switch (r.nextInt(8)) {
+        return switch (r.nextInt(10)) {
+            case 8 -> Double.valueOf(NON_FINITE[r.nextInt(NON_FINITE.length)]);
+            case 9 -> new Decimal128[] {Decimal128.NaN, Decimal128.POSITIVE_INFINITY, Decimal128.NEGATIVE_INFINITY}[r.nextInt(3)];
             case 0, 1 -> java.util.Arrays.asList(value);
             case 2 -> java.util.Arrays.asList(value, null);
             case 3 -> List.of();
@@ -303,6 +327,12 @@ class EligibilityAgreementPropertyTest {
         Case on(ObjectShape shape) {
             var rule = EligibilityRule.create(shape, resolved.rule().definition());
             return new Case(new ResolvedRule(rule, resolved.cutoff()), records, layoutSeed, now);
+        }
+
+        Case withoutInfiniteInstants() {
+            var finite = records.stream().filter(rec -> !PG_INFINITY.equals(rec.get("tstz"))
+                    && !PG_MINUS_INFINITY.equals(rec.get("tstz"))).toList();
+            return new Case(resolved, finite, layoutSeed, now);
         }
 
         /** What the in-memory predicate says about the generated records. */
@@ -346,10 +376,11 @@ class EligibilityAgreementPropertyTest {
                 }
                 put(d, r, "s", rec.get("s"));
                 put(d, r, "b", rec.get("b"));
-                BigDecimal amt = (BigDecimal) rec.get("amt");
-                // Decimal128, or Int32 for a whole number that was written as one
+                // Decimal128, Int32 for a whole number written as one, or a double / Decimal128 NaN or infinity
                 Object stored = null;
-                if (amt != null) {
+                if (rec.get("amt") instanceof Double odd) {
+                    stored = r.nextBoolean() ? (Object) odd : Decimal128.parse(String.valueOf(odd));
+                } else if (rec.get("amt") instanceof BigDecimal amt) {
                     stored = amt.scale() == 0 && amt.abs().longValue() < 1000 && r.nextBoolean()
                             ? (Object) Integer.valueOf(amt.intValueExact()) : new Decimal128(amt);
                 }
@@ -491,7 +522,19 @@ class EligibilityAgreementPropertyTest {
             rec.put("s", r.nextInt(6) == 0 ? null : STRINGS[r.nextInt(STRINGS.length)]);
             rec.put("b", r.nextInt(6) == 0 ? null : r.nextBoolean());
             rec.put("n", r.nextInt(6) == 0 ? null : Long.valueOf(pick(r, NUMBERS)));
-            rec.put("amt", r.nextInt(6) == 0 ? null : new BigDecimal(DECIMALS[r.nextInt(DECIMALS.length)]));
+            rec.put("amt", r.nextInt(6) == 0 ? null : r.nextInt(8) == 0 ? (Object) Double.valueOf(NON_FINITE[r.nextInt(3)])
+                    : new BigDecimal(DECIMALS[r.nextInt(DECIMALS.length)]));
+            // PostgreSQL's infinities, sometimes, in any of the three date columns
+            for (String name : List.of("ts", "tstz", "d")) {
+                if (r.nextInt(20) == 0) {
+                    boolean plus = r.nextBoolean();
+                    rec.put(name, switch (name) {
+                        case "ts" -> plus ? LocalDateTime.MAX : LocalDateTime.MIN;
+                        case "d" -> plus ? LocalDate.MAX : LocalDate.MIN;
+                        default -> plus ? PG_INFINITY : PG_MINUS_INFINITY;
+                    });
+                }
+            }
             return rec;
         }
 

@@ -30,7 +30,7 @@ class TranslatorShapeTest {
         var t = new PgPredicateTranslator(new SnapshotIdentifiers(BoundaryTest.pgSnapshot()));
         SqlPredicate p = t.eligible(resolved(new Scope(null, 11L, 111L),
                 List.of(Condition.of("s", Operator.NOT_IN, "a'; DROP TABLE t;--", "b"), Condition.of("n", Operator.IS_NULL))));
-        assertThat(p.sql()).isEqualTo("\"tstz\" < ? AND \"s\" NOT IN (?, ?) AND \"n\" IS NULL AND \"biz\" = ? AND \"site\" = ?");
+        assertThat(p.sql()).isEqualTo("\"tstz\" < ? AND isfinite(\"tstz\") AND \"s\" NOT IN (?, ?) AND \"n\" IS NULL AND \"biz\" = ? AND \"site\" = ?");
         assertThat(p.params()).containsExactly(OffsetDateTime.parse("2025-12-20T00:00:00Z"), "a'; DROP TABLE t;--", "b", 11L, 111L);
         assertThat(p.sql()).doesNotContain("DROP").doesNotContain("11");
     }
@@ -39,7 +39,7 @@ class TranslatorShapeTest {
     void unresolvedSqlAcceptsNullOwnersAndRequiresAtLeastOne() {
         var t = new PgPredicateTranslator(new SnapshotIdentifiers(BoundaryTest.pgSnapshot()));
         SqlPredicate p = t.unresolved(resolved(new Scope(null, 11L, 111L), List.of()));
-        assertThat(p.sql()).isEqualTo("\"tstz\" < ? AND (\"biz\" IS NULL OR \"biz\" = ?) AND (\"site\" IS NULL OR \"site\" = ?)"
+        assertThat(p.sql()).isEqualTo("\"tstz\" < ? AND isfinite(\"tstz\") AND (\"biz\" IS NULL OR \"biz\" = ?) AND (\"site\" IS NULL OR \"site\" = ?)"
                 + " AND (\"biz\" IS NULL OR \"site\" IS NULL)");
         assertThat(t.unresolved(resolved(new Scope(null, null, null), List.of())).sql()).isEqualTo("FALSE");
     }

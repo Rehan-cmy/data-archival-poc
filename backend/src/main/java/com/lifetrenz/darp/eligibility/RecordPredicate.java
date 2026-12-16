@@ -41,6 +41,11 @@ public final class RecordPredicate {
         if (touchedFields().stream().anyMatch(f -> isArray(record.get(f)))) {
             return Verdict.NOT_ELIGIBLE;
         }
+        // PostgreSQL only: 'infinity' / '-infinity' in any date field the rule touches is never eligible or unresolved
+        if (shape.store() == ObjectShape.Store.POSTGRESQL
+                && touchedFields().stream().anyMatch(f -> isInfiniteDate(record.get(f)))) {
+            return Verdict.NOT_ELIGIBLE;
+        }
         if (!inWindow(record) || !def.conditions().stream().allMatch(c -> holds(c, record))) {
             return Verdict.NOT_ELIGIBLE;
         }
@@ -70,6 +75,35 @@ public final class RecordPredicate {
 
     private static boolean isArray(Object v) {
         return v instanceof java.util.Collection<?> || v != null && v.getClass().isArray();
+    }
+
+    /** A finite Decimal128 as a BigDecimal. BigDecimal has no negative zero and the driver throws for one: it is zero. */
+    private static BigDecimal finiteValue(Decimal128 d) {
+        try {
+            return d.bigDecimalValue();
+        } catch (ArithmeticException negativeZero) {
+            return BigDecimal.ZERO;
+        }
+    }
+
+    /** Beyond the years PostgreSQL can store, which is where its drivers put 'infinity' and '-infinity'. */
+    private static final int FIRST_YEAR = -5_000;
+    private static final int LAST_YEAR = 5_874_897;
+
+    private static boolean isInfiniteDate(Object v) {
+        if (v instanceof LocalDate d) {
+            return d.getYear() < FIRST_YEAR || d.getYear() > LAST_YEAR;
+        }
+        if (v instanceof LocalDateTime t) {
+            return isInfiniteDate(t.toLocalDate());
+        }
+        if (v instanceof OffsetDateTime o) {
+            return isInfiniteDate(o.toLocalDate());
+        }
+        Instant i = v instanceof Instant instant ? instant : v instanceof Date date ? Instant.ofEpochMilli(date.getTime()) : null;
+        // by epoch second: Instant.MAX is beyond what LocalDate can express
+        return i != null && (i.getEpochSecond() < LocalDate.of(FIRST_YEAR, 1, 1).toEpochDay() * 86_400
+                || i.getEpochSecond() >= LocalDate.of(LAST_YEAR + 1, 1, 1).toEpochDay() * 86_400);
     }
 
     record ScopeCheck(String field, long value) {
@@ -169,7 +203,7 @@ public final class RecordPredicate {
             return new BigDecimal(b);
         }
         if (v instanceof Decimal128 d) {
-            return d.isFinite() ? d.bigDecimalValue() : null;
+            return d.isFinite() ? finiteValue(d) : null;
         }
         if (v instanceof Double || v instanceof Float) {
             double d = ((Number) v).doubleValue();

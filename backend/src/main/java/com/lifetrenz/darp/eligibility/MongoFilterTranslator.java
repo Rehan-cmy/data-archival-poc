@@ -17,6 +17,10 @@ import org.bson.types.Decimal128;
  */
 public final class MongoFilterTranslator {
 
+    /** NaN and the infinities, as doubles and as Decimal128: excluded from every comparison, NE and NOT_IN. */
+    private static final List<Object> NON_FINITE = List.of(Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY,
+            Decimal128.NaN, Decimal128.NEGATIVE_NaN, Decimal128.POSITIVE_INFINITY, Decimal128.NEGATIVE_INFINITY);
+
     public Document eligible(ResolvedRule r) {
         List<Document> parts = base(r);
         for (var s : RecordPredicate.of(r).scopes()) {
@@ -54,6 +58,10 @@ public final class MongoFilterTranslator {
         parts.add(new Document(d.dateField().name(), range));
         for (Condition c : d.conditions()) {
             parts.add(condition(r, c));
+            FieldKind kind = r.rule().shape().field(c.field()).orElseThrow().kind();
+            if ((kind == FieldKind.INTEGER || kind == FieldKind.DECIMAL) && c.operator().couldMatchNonFinite()) {
+                parts.add(new Document(c.field(), new Document("$nin", NON_FINITE)));
+            }
         }
         return parts;
     }

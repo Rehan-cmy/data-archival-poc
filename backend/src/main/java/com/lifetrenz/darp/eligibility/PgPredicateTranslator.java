@@ -63,11 +63,27 @@ public final class PgPredicateTranslator {
         Parts p = new Parts();
         String dateCol = ids.column(d.dateField().name());
         p.add(dateCol + " < ?", param(r.upper()));
+        // PostgreSQL's 'infinity' / '-infinity' are never eligible and never unresolved
+        p.add("isfinite(" + dateCol + ")");
         if (r.lower() != null) {
             p.add(dateCol + " >= ?", param(r.lower()));
         }
+        var finiteDates = new java.util.LinkedHashSet<String>();
         for (Condition c : d.conditions()) {
-            condition(p, r.rule().shape().field(c.field()).orElseThrow().kind(), c);
+            FieldKind kind = r.rule().shape().field(c.field()).orElseThrow().kind();
+            condition(p, kind, c);
+            if (kind == FieldKind.DATE || kind == FieldKind.TIMESTAMP || kind == FieldKind.INSTANT) {
+                finiteDates.add(c.field());
+            } else if (kind == FieldKind.DECIMAL && c.operator().couldMatchNonFinite()) {
+                // numeric orders NaN above every number; a fixed literal list, no rule value in it
+                p.add(ids.column(c.field()) + " NOT IN ('NaN', 'Infinity', '-Infinity')");
+            }
+        }
+        for (String field : finiteDates) {
+            if (!field.equals(d.dateField().name())) {
+                String col = ids.column(field);
+                p.add("(" + col + " IS NULL OR isfinite(" + col + "))");
+            }
         }
         return p;
     }
