@@ -8,8 +8,10 @@
 - [x] T05 Catalog — V3__catalog.sql, PG + Mongo introspection (read-only, metadata only), SHA-256 fingerprint, 6 endpoints + available/list, relations only when both ends registered; `mvnw verify` 202 tests ran, 0 failed, 1 skipped (pre-existing posix assumption); live run against the compose fixtures: 4 objects registered, relation present, refresh keeps v1; two review passes, 0 fix rounds; not committed
 - [x] T06 Eligibility + translators — pure-Java rule model, CutoffCalculator, PgPredicateTranslator, MongoFilterTranslator, RecordPredicate, PredicateText (package com.lifetrenz.darp.eligibility); jqwik SQL == memory == Mongo (600 + 600 tries, seed 20260618); `mvnw verify` 255 tests ran, 0 failed, 1 skipped (pre-existing posix); assumptions listed in 'T06 assumptions'; committed as 7328f8f
 - [x] T07 Configs + preview — V4__config.sql (immutability trigger), config lifecycle, preview for PostgreSQL and MongoDB, P-AC-04/05 through the API; fix round after independent review done: `mvnw verify` 305 tests ran, 0 failed, 1 skipped (pre-existing posix); 33 fix-round breaks all caught; Playwright 3/3; committed as 'T07: archive configs and preview', not pushed; see 'T07 report' and 'T07 fix round'
+- [ ] T05b Column defaults (follow-up to T05) — defaults in the snapshot definition and in the fingerprint, both introspectors, T05 fingerprint tests; see 'Spec reconciliation (16 Dec)'
 - [ ] T08 Storage + codecs — PARTIAL (not ticked): storage part built and reviewed (LocalArchiveStorage, key rules, ArchiveText, contract suite); PgRowCodec, MongoDocCodec, RecordHasher, codec matrix NOT built (documents missing, see 'T08 partial'); not committed
 - [ ] T09 Writers
+- [ ] T07b Config additions (follow-up to T07) — V4_1 migration (never edit V4): schedule, hold reason, sub-folder, max_records_per_run; customer filled from the business and filtering eligibility; see 'Spec reconciliation (16 Dec)'
 - [ ] T10 archiveJob
 - [ ] T11 Verification
 - [ ] T12 Restore dry run
@@ -17,7 +19,7 @@
 - [ ] T14 Scheduler
 - [ ] T15 Explorer + dashboard APIs
 - [x] T16 UI shell — nav, api client, 6 components, polling, proxy, Playwright smoke; 22 UI tests + 1 e2e + 1 backend test ran; schema.d.ts empty until endpoints exist; not committed
-- [ ] T17 UI: connections, orgs, objects — PARTIAL (not ticked): Connections and Organisations pages done and reviewed; Data objects page waits for T05 (see 'T17 partial'); not committed
+- [x] T17 UI: connections, orgs, objects — Data objects page added (register, schema viewer, relations, refresh); reviewed by independent session 16 Dec; fix round done; 74 UI tests + 4 e2e passed; 4 objects registered through the button on an empty darp_e2e; see 'T17 report', 'T17 fix round' and 'T17 assumptions'; not committed
 - [ ] T18 UI: config wizard
 - [ ] T19 UI: executions
 - [ ] T20 UI: archive explorer
@@ -34,8 +36,8 @@ Live T03 checks against the T02 fixtures were run after T02-partial (all 6 conne
 Notes: the T02 compose creates meta DB `darp`, user `darp` on 127.0.0.1:55432 (password LOCAL_META_PG_PASSWORD). The backend needs that DB to start (scripts\up.sh first). Start with `java -jar backend\target\darp.jar` from the repo root (darp.base-dir defaults to the working directory); from backend\ pass --darp.base-dir=..
 Commands: set JAVA_HOME=C:\Program Files\Java\jdk-21.0.12.1; backend .\mvnw.cmd verify (Docker must be running AND the compose fixtures up: scripts\up.sh first, FixtureEdgeRowsTest fails without them); ui: npm run lint; npm test; npm run build.
 T04 changed: backend\\src\\main\\java\\com\\lifetrenz\\darp\\{org,TimeConfiguration,registry\\ConnectionResolver,web\\OrgController,web\\ApiExceptionHandler}, db\\migration\\V2__org.sql, tests under org\\. Live check: start scripts\\up.sh, java -jar backend\\target\\darp.jar, POST /api/v1/environments/{id}/org-sync twice.
-T17 (partial): Connections and Organisations pages are built and reviewed; the Data objects page waits for T05, so T17 stays unticked. Details in 'T17 partial'. After T05: add the Data objects page, rerun `npm run api:gen`, add its unit and e2e tests, tick T17.
-Next step: T17 Data objects page, or the next backend card in plan 9 order (T09/T10; T08 codecs still need documents). T07 and its fix round are done and committed, not pushed (see 'T07 fix round'). ui\src\api\schema.d.ts is regenerated (catalog and archive-config endpoints included). plan.md and scripts\start-darp.* / stop-darp.* stay out of commits.
+T17: done (Connections and Organisations earlier, Data objects 2026-12-16). Details in 'T17 partial' (history), 'T17 report' and 'T17 assumptions'.
+Next step: the next backend card in plan 9 order (T09/T10; T08 codecs still need documents) or T18. T17 Data objects files are uncommitted. T07 and its fix round are done and committed, not pushed (see 'T07 fix round'). plan.md and scripts\start-darp.* / stop-darp.* stay out of commits.
 
 ## T02b (three real ipd tables + seed; closes T02)
 Note: plan.md has no card named T02b; it was treated as the remaining part of T02 (plan 5.3). Input: fixtures\ipd-column-metadata.md (provided by the user; metadata only, taken from the v2qa catalog; count check 41/13/22 matched). Schema is `public` in DBs `ipd` and `ipd_restore` (as the earlier tables), not a schema named ipd.
@@ -382,3 +384,87 @@ Open, documented only (not fixed here):
 
 Extreme dates in rule conditions (follow-up, fixed): reproduced first through the API on the fixtures (all saved with 201; preview: PostgreSQL timestamp +999999999 = 502, -999999999 = 200; MongoDB date +/-1000000000 = 500). A DATE, TIMESTAMP or INSTANT condition value outside the years 1 to 9999 is now 422 naming the field (assumption: that range; 9999-12-31 stays usable). Tests: ArchivePreviewFixtureTest.anExtremeDateInAConditionIsRefusedNamingTheField, ArchiveConfigApiTest.conditionDatesAreAcceptedOnlyFromYearOneToYear9999. Breaks C1 (check removed), C2 (DATE), C3 (TIMESTAMP), C4 (INSTANT) each caught.
 Final run: `mvnw verify` 305 ran, 0 failed, 1 skipped (posix); UI lint OK, 46 tests passed; check-no-secrets OK.
+
+## T17 report (Data objects page)
+Base = 1860c8b; head = same commit plus uncommitted files: ui\src\pages\DataObjectsPage.tsx (+ test), ui\src\features\catalog\ObjectDetail.tsx, ui\src\api\catalog.ts, ui\src\lib\schemaDefinition.ts, ui\e2e\data-objects.spec.ts; changed: App.tsx, nav.ts, test\mockApi.ts (passes the request body). No backend change, schema.d.ts untouched (backend suite not run).
+Tests: `npm run lint` clean; `npm test` 61 ran, 0 failed (15 new); `npm run build` OK; `npx playwright test` 4 passed; check-no-secrets OK.
+Proof: new database darp_e2e on darp-meta-pg, backend started with --darp.meta.url; 4 registrations through the Register button (201 each, EXPECT_REGISTRATIONS=4), rerun registered 0; database dropped, processes stopped. The darp database was not used.
+Deliberate breaks (one at a time, code restored, all failed as expected): wrong register body; registered row still showing Register; refresh message not distinguishing; register error hidden; refresh error hidden; index filter expression shown.
+Reviews: two passes by the same session (no subagents), so not independent. One fix: the schema response is reduced to structure before it is cached.
+Process: only the first test (register body) was written and seen failing before the code; the rest were added together afterwards and proven by the breaks.
+
+## T17 assumptions (user approved the first nine and additions a, b; the rest: confirm with the plan's author)
+1. Source picker: environment selector plus a dropdown of active SOURCE connections.
+2. Registered and available lists on one page; selected object's details below, kept in the URL (?source=, ?object=).
+3. One Register button per row, no confirm or bulk; registered rows show "Registered" and "View".
+4. Everything the API returns is offered, including stub parent tables; a rejection shows its problem text on the row.
+5. Viewer: PostgreSQL columns, types, nullability, primary key, foreign keys, indexes, row estimate; MongoDB paths, types, presence %, indexes, sampling note.
+6. Current schema version only.
+7. Parents and children of the selected object, with the note that both ends must be registered.
+8. "Refresh" = schema refresh per object ("No change, version N" / "New version N"). The available list has no refresh button.
+9. definition/stats are read by hand-written types with runtime checks (lib\schemaDefinition.ts).
+(a) API problem text shown on the row. (b) Structure only.
+10. For (b): PostgreSQL index text is cut at WHERE and marked "(partial)"; MongoDB filter expressions are only marked "partial"; unknown keys are dropped. Presence % and row estimate are shown as statistics.
+11. Open: the server still sends the filter text to the browser (the page discards it); an expression index could carry a literal that is shown; a collection using data as field names would show them as paths (T05 open point 2). Closing these needs a backend change.
+
+## T17 fix round (16 Dec, after the independent review)
+Done (UI and tests only): PostgreSQL index text is now uniqueness, method and key columns; an element with a quoted or numeric literal shows as "(expression)"; WHERE, INCLUDE and storage options are not shown; an index with a WHERE clause is marked "(partial)" (follow-up; replaces the PostgreSQL part of assumption 10); text that cannot be read shows "definition not shown". Messages for an unknown ?object= and for no environment. Tests for Children, the View button in the Available table, reload after refresh, and object ids in the mocks. The e2e spec fails unless clicks equal the number of objects missing at the start.
+Checks: `npm run lint` clean; `npm test` 74 passed (was 61; Playwright not rerun after the "(partial)" follow-up); `npm run build` OK; `npx playwright test` 4 passed on an empty darp_e2e (4 of 4 registered by button), rerun of data-objects reported "already registered, Register NOT exercised"; darp_e2e dropped. Backend unchanged, `mvnw verify` not run; check-no-secrets OK.
+Open notes:
+- (a) The backend still returns index WHERE text and the Mongo partialFilter; to be fixed in T05b.
+- (b) Mongo field names that come from data would display.
+- (c) Tests for the Kind and Key columns and the pending (disabled) state are missing. The Version column is now covered by the reload-after-refresh test.
+- (d) T17 was not strictly test-first.
+
+## Spec reconciliation (16 Dec)
+Record only: nothing in this section is implemented. Decisions are the user's unless marked "Note".
+
+Authority rule: plan.md wins for POC scope and Windows-specific choices; phase-1/03-technical-design.md wins for formats and algorithms unless plan.md overrides it.
+Spec checked at `D:\data-archival-platform-spec-extract\data-archival-platform-spec\phase-1` (TDD = 03-technical-design.md, BRD = 02-BRD.md, dev plan = 04-development-plan.md).
+
+Order of work: T17, T05b, T08, T09, T07b, T10 and onward.
+
+Keys (T09)
+- Allow the exact name `_FINALIZED` (plan P-AC-06 and T11 require it; TDD 7.1).
+- Write `site=ALL` in upper case (TDD 7.1), allowed as an exact token in ArchiveKeys like `_FINALIZED`. Everything else stays lower case.
+- Require lower-case environment codes. Our assumption: not found in the spec.
+
+T05b (new card, small): column defaults
+- Column defaults go in the snapshot definition AND in the fingerprint (TDD 4.2, dev plan T05).
+- Update both introspectors.
+- Change the T05 fingerprint tests: a default change now changes the fingerprint, a re-ANALYZE still does not.
+- Refresh then produces version 2 for existing objects. Locally the four registered objects get version 2 on refresh.
+- Any configuration activated against version 1 needs a new version or a local reset.
+
+T08
+- Remove `delete` from ArchiveStorage; add `head` and `freeSpace`.
+- Split publish into: temp write, record PUBLISHING, then publish.
+- Defaults, recorded as assumptions (confirm with the plan's author): write "-Infinity"; doubles use Java 21 shortest round-trip (keep -0.0); escape only quote, backslash and control characters; no newline in the record hash; sidecar `n` starts at 1.
+
+T10
+- Keep the EXTRACTED state because plan T10 names it (deviation from the spec).
+- Child ids are saved at activation.
+- Run limit with cut-off narrowing, default 5,000,000: CONFIRMED (BRD BR-13; TDD 13 and 6.2). It narrows to a day boundary, reports WINDOW_NARROWED, and fails if one day exceeds the limit. Dev plan T10 names run-limit narrowing by histogram; the number comes from BR-13 and TDD 13.
+- Only `max_records_per_run` is per configuration (default 5,000,000, from app properties). Part and batch sizes stay app properties (plan 3).
+- The window lower bound is the last verified cut-off.
+- Our assumptions, not found in the spec: `windowLowerBound` applies to the first run only; preview uses the same lower bound.
+
+T07b (before T10)
+- New migration V4_1; never edit V4.
+- Add: schedule time, day and cron expression; hold reason; sub-folder.
+- Customer: the spec wins. Every configuration has exactly one customer (BR-01). Derive it from the business when omitted, and filter eligibility on it together with business and site (TDD 6.3; SCOPE_MATCH in 7.7).
+- After the customer change: re-run P-AC-04 and P-AC-05, report any count change, and include customer in the independent SQL of the tests.
+
+T13
+- Add the `allow_restore_to_source` column.
+
+Deviations to tell the author
+- bigint keys instead of UUIDv7.
+- Mongo schema from the first 500 documents by `_id` instead of `$sample` (both documents say `$sample`).
+- API condition shape `{field, operator, values}` versus the spec's `{field, op, value}`; the manifest uses the spec's shape.
+- The EXTRACTED state (T10).
+- Part and batch sizes are app properties only; the spec also stores `batch_size`, `part_max_records` and `part_max_bytes` per configuration version (TDD 4.2, FR-10).
+
+Also tell the author
+- Keys: `site=ALL` follows TDD 7.1, but plan 4.4 bans upper case.
+- Whether the record hash includes the newline is ambiguous in TDD 7.2 and 7.4 (our assumption: it does not).

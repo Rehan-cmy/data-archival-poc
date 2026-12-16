@@ -8,10 +8,12 @@ export interface Reply {
 export interface RouteInit {
   path: Record<string, unknown>
   query: Record<string, unknown>
+  body: unknown
 }
 export type Route = Reply | ((init: RouteInit) => Reply | Promise<Reply>)
 
 interface CallInit {
+  body?: unknown
   params?: { path?: Record<string, unknown>; query?: Record<string, unknown> }
 }
 
@@ -27,7 +29,7 @@ export function mockApi(routes: Record<string, Route>): string[] {
     calls.push(key)
     const route = routes[key]
     if (route === undefined) throw new Error(`Unmocked API call: ${key}`)
-    const reply = typeof route === 'function' ? await route({ path: init?.params?.path ?? {}, query: init?.params?.query ?? {} }) : route
+    const reply = typeof route === 'function' ? await route({ path: init?.params?.path ?? {}, query: init?.params?.query ?? {}, body: init?.body }) : route
     return { response: new Response(null), ...reply }
   }
   vi.spyOn(api, 'GET').mockImplementation(handle('GET') as never)

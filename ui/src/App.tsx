@@ -4,6 +4,7 @@ import { Route, Routes } from 'react-router-dom'
 import { Layout } from './Layout'
 import { NAV_ITEMS } from './nav'
 import { ConnectionsPage } from './pages/ConnectionsPage'
+import { DataObjectsPage } from './pages/DataObjectsPage'
 import { OrganisationsPage } from './pages/OrganisationsPage'
 import { Page } from './pages/Page'
 
@@ -11,6 +12,7 @@ import { Page } from './pages/Page'
 const REAL_PAGES: Record<string, ReactElement> = {
   '/connections': <ConnectionsPage />,
   '/organisations': <OrganisationsPage />,
+  '/data-objects': <DataObjectsPage />,
 }
 
 export const queryClient = new QueryClient({
