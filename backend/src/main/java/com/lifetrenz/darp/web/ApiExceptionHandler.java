@@ -1,5 +1,7 @@
 package com.lifetrenz.darp.web;
 
+import com.lifetrenz.darp.archive.PreviewTimeoutException;
+import com.lifetrenz.darp.catalog.SourceTimeoutException;
 import com.lifetrenz.darp.catalog.SourceUnavailableException;
 import com.lifetrenz.darp.org.ConflictException;
 import com.lifetrenz.darp.org.OrgSyncFailedException;
@@ -53,6 +55,20 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         LOG.warn("Source read failed ({})", e.getCause() == null ? "unknown" : e.getCause().getClass().getName());
         ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.BAD_GATEWAY, e.getMessage());
         p.setTitle("Source unavailable");
+        return p;
+    }
+
+    @ExceptionHandler(PreviewTimeoutException.class)
+    ProblemDetail previewTimeout(PreviewTimeoutException e) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.GATEWAY_TIMEOUT, e.getMessage());
+        p.setTitle("Preview timed out");
+        return p;
+    }
+
+    @ExceptionHandler(SourceTimeoutException.class)
+    ProblemDetail sourceTimeout(SourceTimeoutException e) {
+        ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.GATEWAY_TIMEOUT, e.getMessage());
+        p.setTitle("Source read timed out");
         return p;
     }
 

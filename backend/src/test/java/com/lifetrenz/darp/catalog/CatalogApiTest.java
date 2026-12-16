@@ -162,7 +162,9 @@ class CatalogApiTest {
 
     @BeforeEach
     void clean() {
-        jdbc.execute("TRUNCATE object_relation, schema_snapshot, data_object CASCADE");
+        // CASCADE reaches archive_config_version, whose trigger refuses TRUNCATE: triggers off for this clean-up only
+        jdbc.execute("SET session_replication_role = replica; "
+                + "TRUNCATE object_relation, schema_snapshot, data_object CASCADE; SET session_replication_role = origin");
         PG_FAKE.objects.clear();
         PG_FAKE.introspected.clear();
         PG_FAKE.failure = null;

@@ -1,6 +1,7 @@
 package com.lifetrenz.darp.catalog;
 
 import com.lifetrenz.darp.registry.DatabaseType;
+import com.lifetrenz.darp.registry.ReadLimit;
 import com.lifetrenz.darp.registry.ResolvedConnection;
 import java.util.List;
 import java.util.Optional;
@@ -21,4 +22,13 @@ public interface SchemaIntrospector {
 
     /** Empty when the object does not exist. The name is only ever bound as a parameter. */
     Optional<ObjectSchema> introspect(ResolvedConnection connection, String objectName);
+
+    /**
+     * The same read within a limit.
+     *
+     * @throws SourceTimeoutException when a query passes the limit's timeout
+     */
+    default Optional<ObjectSchema> introspect(ResolvedConnection connection, String objectName, ReadLimit limit) {
+        return introspect(connection, objectName);
+    }
 }

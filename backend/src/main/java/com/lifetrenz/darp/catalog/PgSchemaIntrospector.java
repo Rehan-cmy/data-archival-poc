@@ -1,6 +1,7 @@
 package com.lifetrenz.darp.catalog;
 
 import com.lifetrenz.darp.registry.DatabaseType;
+import com.lifetrenz.darp.registry.ReadLimit;
 import com.lifetrenz.darp.registry.ResolvedConnection;
 import com.lifetrenz.darp.registry.SourceConnectionFactory;
 import java.sql.Array;
@@ -8,6 +9,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -73,14 +75,19 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
 
     @Override
     public Optional<ObjectSchema> introspect(ResolvedConnection connection, String objectName) {
+        return introspect(connection, objectName, ReadLimit.none());
+    }
+
+    @Override
+    public Optional<ObjectSchema> introspect(ResolvedConnection connection, String objectName, ReadLimit limit) {
         try (Connection c = connections.postgres(connection).getConnection()) {
-            List<Map<String, Object>> columns = columns(c, objectName);
+            List<Map<String, Object>> columns = columns(c, objectName, limit);
             if (columns.isEmpty()) {
                 return Optional.empty();
             }
             List<String> primaryKey = new ArrayList<>();
             List<Map<String, Object>> foreignKeys = new ArrayList<>();
-            constraints(c, objectName, primaryKey, foreignKeys);
+            constraints(c, objectName, primaryKey, foreignKeys, limit);
             Map<String, Object> definition = new LinkedHashMap<>();
             definition.put("kind", "POSTGRESQL");
             definition.put("schema", schema);
@@ -88,17 +95,21 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
             definition.put("columns", columns);
             definition.put("primaryKey", primaryKey);
             definition.put("foreignKeys", foreignKeys);
-            definition.put("indexes", indexes(c, objectName));
+            definition.put("indexes", indexes(c, objectName, limit));
             Map<String, Object> stats = new LinkedHashMap<>();
-            Long rows = rowEstimate(c, objectName);
+            Long rows = rowEstimate(c, objectName, limit);
             stats.put("rowEstimate", rows);
             return Optional.of(new ObjectSchema(schema, objectName, primaryKey, definition, stats));
         } catch (SQLException e) {
+            // 57014 = query_canceled: the query timeout, or a cancel after the deadline
+            if (e instanceof SQLTimeoutException || "57014".equals(e.getSQLState())) {
+                throw new SourceTimeoutException();
+            }
             throw new SourceUnavailableException(e);
         }
     }
 
-    private List<Map<String, Object>> columns(Connection c, String table) throws SQLException {
+    private List<Map<String, Object>> columns(Connection c, String table, ReadLimit limit) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("""
                 SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), t.typname::text, a.attnotnull
                 FROM pg_attribute a
@@ -108,6 +119,7 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
                 WHERE n.nspname = ? AND c.relname = ? AND """ + TABLE_KINDS + """
                  AND a.attnum > 0 AND NOT a.attisdropped
                 ORDER BY a.attnum""")) {
+            limit.apply(ps);
             ps.setString(1, schema);
             ps.setString(2, table);
             List<Map<String, Object>> out = new ArrayList<>();
@@ -126,7 +138,7 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
     }
 
     private void constraints(Connection c, String table, List<String> primaryKey,
-                             List<Map<String, Object>> foreignKeys) throws SQLException {
+                             List<Map<String, Object>> foreignKeys, ReadLimit limit) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("""
                 SELECT con.conname::text, con.contype::text,
                   (SELECT array_agg(att.attname::text ORDER BY k.ord)
@@ -143,6 +155,7 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
                 LEFT JOIN pg_namespace rn ON rn.oid = rc.relnamespace
                 WHERE n.nspname = ? AND c.relname = ? AND con.contype IN ('p', 'f')
                 ORDER BY con.conname""")) {
+            limit.apply(ps);
             ps.setString(1, schema);
             ps.setString(2, table);
             try (ResultSet rs = ps.executeQuery()) {
@@ -164,9 +177,10 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
         }
     }
 
-    private List<Map<String, Object>> indexes(Connection c, String table) throws SQLException {
+    private List<Map<String, Object>> indexes(Connection c, String table, ReadLimit limit) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement(
                 "SELECT indexname::text, indexdef FROM pg_indexes WHERE schemaname = ? AND tablename = ? ORDER BY indexname")) {
+            limit.apply(ps);
             ps.setString(1, schema);
             ps.setString(2, table);
             List<Map<String, Object>> out = new ArrayList<>();
@@ -182,10 +196,11 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
         }
     }
 
-    private Long rowEstimate(Connection c, String table) throws SQLException {
+    private Long rowEstimate(Connection c, String table, ReadLimit limit) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("""
                 SELECT c.reltuples::bigint FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                 WHERE n.nspname = ? AND c.relname = ?""")) {
+            limit.apply(ps);
             ps.setString(1, schema);
             ps.setString(2, table);
             try (ResultSet rs = ps.executeQuery()) {

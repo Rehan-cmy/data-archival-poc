@@ -4,6 +4,54 @@
  */
 
 export interface paths {
+    "/api/v1/archive-configs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get"];
+        put: operations["updateDraft"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/archive-configs/{id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["schedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/archive-configs/{id}/hold": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["hold"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/environments/{environmentId}/org-sync": {
         parameters: {
             query?: never;
@@ -20,6 +68,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/environments/{environmentId}/data-objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list"];
+        put?: never;
+        post: operations["register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/databases/{id}/test": {
         parameters: {
             query?: never;
@@ -30,6 +94,102 @@ export interface paths {
         get?: never;
         put?: never;
         post: operations["test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/data-objects/{objectId}/schema-refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["refresh"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/archive-configs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["list_1"];
+        put?: never;
+        post: operations["create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/archive-configs/{id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["newVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/archive-configs/{id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/archive-configs/{id}/deactivate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["deactivate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/archive-configs/{id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["activate"];
         delete?: never;
         options?: never;
         head?: never;
@@ -116,10 +276,171 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/environments/{environmentId}/available-objects": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["available"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/data-objects/{objectId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["detail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/data-objects/{objectId}/schema": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["schema"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ConditionSpec: {
+            field?: string;
+            /** @enum {string} */
+            operator?: "EQ" | "NE" | "IN" | "NOT_IN" | "IS_NULL" | "IS_NOT_NULL" | "LT" | "LE" | "GT" | "GE";
+            values?: Record<string, never>[];
+        };
+        ConfigRequest: {
+            /** Format: int64 */
+            environmentId?: number;
+            name?: string;
+            /** Format: int64 */
+            dataObjectId?: number;
+            /** Format: int64 */
+            storageLocationId?: number;
+            scope?: components["schemas"]["Scope"];
+            ownership?: components["schemas"]["Ownership"];
+            dateField?: components["schemas"]["DateFieldSpec"];
+            retention?: components["schemas"]["Retention"];
+            cutoffZone?: string;
+            /** Format: date-time */
+            windowLowerBound?: string;
+            conditions?: components["schemas"]["ConditionSpec"][];
+            schedule?: components["schemas"]["ScheduleSpec"];
+        };
+        DateFieldSpec: {
+            name?: string;
+            /** @enum {string} */
+            type?: "DATE" | "TIMESTAMP" | "INSTANT";
+            storedZone?: string;
+        };
+        Ownership: {
+            customerField?: string;
+            businessField?: string;
+            siteField?: string;
+        };
+        Retention: {
+            /** Format: int32 */
+            amount?: number;
+            /** @enum {string} */
+            unit?: "DAYS" | "MONTHS" | "YEARS";
+        };
+        ScheduleSpec: {
+            /** @enum {string} */
+            type?: "DAILY" | "WEEKLY" | "MONTHLY" | "CRON";
+            zone?: string;
+        };
+        Scope: {
+            /** Format: int64 */
+            customerId?: number;
+            /** Format: int64 */
+            businessId?: number;
+            /** Format: int64 */
+            siteId?: number;
+        };
+        ConfigView: {
+            /** Format: int64 */
+            id?: number;
+            /** Format: int64 */
+            environmentId?: number;
+            name?: string;
+            /** Format: int64 */
+            dataObjectId?: number;
+            schedule?: components["schemas"]["ScheduleView"];
+            onHold?: boolean;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            versions?: components["schemas"]["VersionView"][];
+        };
+        RuleSpec: {
+            scope?: components["schemas"]["Scope"];
+            ownership?: components["schemas"]["Ownership"];
+            dateField?: components["schemas"]["DateFieldSpec"];
+            retention?: components["schemas"]["Retention"];
+            cutoffZone?: string;
+            /** Format: date-time */
+            windowLowerBound?: string;
+            conditions?: components["schemas"]["ConditionSpec"][];
+        };
+        ScheduleView: {
+            enabled?: boolean;
+            /** @enum {string} */
+            type?: "DAILY" | "WEEKLY" | "MONTHLY" | "CRON";
+            zone?: string;
+        };
+        VersionView: {
+            /** Format: int32 */
+            version?: number;
+            /** @enum {string} */
+            status?: "DRAFT" | "ACTIVE" | "INACTIVE";
+            /** Format: int64 */
+            storageLocationId?: number;
+            rule?: components["schemas"]["RuleSpec"];
+            /** Format: int32 */
+            schemaVersion?: number;
+            warnings?: string[];
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+            /** Format: date-time */
+            activatedAt?: string;
+        };
+        ScheduleRequest: {
+            enabled?: boolean;
+            /** @enum {string} */
+            type?: "DAILY" | "WEEKLY" | "MONTHLY" | "CRON";
+            zone?: string;
+        };
+        HoldRequest: {
+            onHold?: boolean;
+        };
         EntityCounts: {
             /** Format: int32 */
             inserted?: number;
@@ -151,12 +472,72 @@ export interface components {
             orphans?: number;
             error?: string;
         };
+        RegisterRequest: {
+            /** Format: int64 */
+            databaseId?: number;
+            objectName?: string;
+        };
+        ObjectView: {
+            /** Format: int64 */
+            id?: number;
+            /** Format: int64 */
+            databaseId?: number;
+            /** Format: int64 */
+            environmentId?: number;
+            databaseName?: string;
+            schemaName?: string;
+            objectName?: string;
+            kind?: string;
+            keyColumn?: string;
+            /** Format: int32 */
+            currentVersion?: number;
+            fingerprint?: string;
+            /** Format: date-time */
+            createdAt?: string;
+            /** Format: date-time */
+            updatedAt?: string;
+        };
         ConnectionTestResult: {
             reachable?: boolean;
             serverVersion?: string;
             replicaSet?: string;
             canWrite?: boolean;
             reason?: string;
+        };
+        RefreshView: {
+            object?: components["schemas"]["ObjectView"];
+            changed?: boolean;
+            /** Format: int32 */
+            previousVersion?: number;
+        };
+        MonthCount: {
+            month?: string;
+            /** Format: int64 */
+            count?: number;
+        };
+        PreviewView: {
+            /** Format: int64 */
+            configId?: number;
+            /** Format: int32 */
+            version?: number;
+            /** Format: int64 */
+            eligible?: number;
+            /** Format: int64 */
+            unresolvedScope?: number;
+            oldest?: string;
+            newest?: string;
+            /** Format: int64 */
+            estimatedBytes?: number;
+            countsParentOnly?: boolean;
+            predicateText?: string;
+            histogramByMonth?: components["schemas"]["MonthCount"][];
+            warnings?: string[];
+        };
+        ActivateRequest: {
+            /** Format: int32 */
+            version?: number;
+            /** Format: date-time */
+            updatedAt?: string;
         };
         StorageView: {
             /** Format: int64 */
@@ -226,6 +607,47 @@ export interface components {
             lastSuccessfulSyncAt?: string;
             customers?: components["schemas"]["CustomerNode"][];
         };
+        AvailableView: {
+            schemaName?: string;
+            name?: string;
+            /** Format: int64 */
+            estimatedRows?: number;
+            registered?: boolean;
+            /** Format: int64 */
+            objectId?: number;
+        };
+        ObjectDetailView: {
+            object?: components["schemas"]["ObjectView"];
+            relations?: components["schemas"]["RelationView"][];
+        };
+        RelationView: {
+            /** Format: int64 */
+            id?: number;
+            /** Format: int64 */
+            parentObjectId?: number;
+            parentName?: string;
+            /** Format: int64 */
+            childObjectId?: number;
+            childName?: string;
+            constraintName?: string;
+            childColumns?: string[];
+            parentColumns?: string[];
+        };
+        SchemaView: {
+            /** Format: int64 */
+            objectId?: number;
+            /** Format: int32 */
+            version?: number;
+            fingerprint?: string;
+            /** Format: date-time */
+            capturedAt?: string;
+            definition?: {
+                [key: string]: Record<string, never>;
+            };
+            stats?: {
+                [key: string]: Record<string, never>;
+            };
+        };
     };
     responses: never;
     parameters: never;
@@ -235,6 +657,106 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"];
+                };
+            };
+        };
+    };
+    updateDraft: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"];
+                };
+            };
+        };
+    };
+    schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"];
+                };
+            };
+        };
+    };
+    hold: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HoldRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"];
+                };
+            };
+        };
+    };
     sync: {
         parameters: {
             query?: never;
@@ -257,6 +779,56 @@ export interface operations {
             };
         };
     };
+    list: {
+        parameters: {
+            query?: {
+                databaseId?: number;
+            };
+            header?: never;
+            path: {
+                environmentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ObjectView"][];
+                };
+            };
+        };
+    };
+    register: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                environmentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ObjectView"];
+                };
+            };
+        };
+    };
     test: {
         parameters: {
             query?: never;
@@ -275,6 +847,166 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["ConnectionTestResult"];
+                };
+            };
+        };
+    };
+    refresh: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                objectId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["RefreshView"];
+                };
+            };
+        };
+    };
+    list_1: {
+        parameters: {
+            query?: {
+                environmentId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"][];
+                };
+            };
+        };
+    };
+    create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"];
+                };
+            };
+        };
+    };
+    newVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"];
+                };
+            };
+        };
+    };
+    preview: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["PreviewView"];
+                };
+            };
+        };
+    };
+    deactivate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"];
+                };
+            };
+        };
+    };
+    activate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActivateRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ConfigView"];
                 };
             };
         };
@@ -383,6 +1115,76 @@ export interface operations {
                 };
                 content: {
                     "*/*": components["schemas"]["RunView"][];
+                };
+            };
+        };
+    };
+    available: {
+        parameters: {
+            query: {
+                databaseId: number;
+            };
+            header?: never;
+            path: {
+                environmentId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["AvailableView"][];
+                };
+            };
+        };
+    };
+    detail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                objectId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["ObjectDetailView"];
+                };
+            };
+        };
+    };
+    schema: {
+        parameters: {
+            query?: {
+                version?: number;
+            };
+            header?: never;
+            path: {
+                objectId: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "*/*": components["schemas"]["SchemaView"];
                 };
             };
         };

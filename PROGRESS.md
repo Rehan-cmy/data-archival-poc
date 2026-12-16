@@ -7,7 +7,7 @@
 - [x] T04 Org sync — V2__org.sql, CoreDbOrgSource (REGN only), diff/upsert with change counts, deactivate-never-delete, POST org-sync, GET org-sync-runs, GET org-tree, 409/422/502; `mvnw verify` 52 tests ran, 0 failed, 0 skipped (incl. Docker ones); P-AC-03 run live against the compose fixtures (2/2/4, site 112 NO_REGION, 113 NO_TIME_ZONE, non-REGN ignored, 2nd sync 0 changes); two reviews, 1 fix round; not committed
 - [x] T05 Catalog — V3__catalog.sql, PG + Mongo introspection (read-only, metadata only), SHA-256 fingerprint, 6 endpoints + available/list, relations only when both ends registered; `mvnw verify` 202 tests ran, 0 failed, 1 skipped (pre-existing posix assumption); live run against the compose fixtures: 4 objects registered, relation present, refresh keeps v1; two review passes, 0 fix rounds; not committed
 - [x] T06 Eligibility + translators — pure-Java rule model, CutoffCalculator, PgPredicateTranslator, MongoFilterTranslator, RecordPredicate, PredicateText (package com.lifetrenz.darp.eligibility); jqwik SQL == memory == Mongo (600 + 600 tries, seed 20260618); `mvnw verify` 255 tests ran, 0 failed, 1 skipped (pre-existing posix); assumptions listed in 'T06 assumptions'; committed as 7328f8f
-- [ ] T07 Configs + preview
+- [x] T07 Configs + preview — V4__config.sql (immutability trigger), config lifecycle, preview for PostgreSQL and MongoDB, P-AC-04/05 through the API; fix round after independent review done: `mvnw verify` 305 tests ran, 0 failed, 1 skipped (pre-existing posix); 33 fix-round breaks all caught; Playwright 3/3; committed as 'T07: archive configs and preview', not pushed; see 'T07 report' and 'T07 fix round'
 - [ ] T08 Storage + codecs — PARTIAL (not ticked): storage part built and reviewed (LocalArchiveStorage, key rules, ArchiveText, contract suite); PgRowCodec, MongoDocCodec, RecordHasher, codec matrix NOT built (documents missing, see 'T08 partial'); not committed
 - [ ] T09 Writers
 - [ ] T10 archiveJob
@@ -35,7 +35,7 @@ Notes: the T02 compose creates meta DB `darp`, user `darp` on 127.0.0.1:55432 (p
 Commands: set JAVA_HOME=C:\Program Files\Java\jdk-21.0.12.1; backend .\mvnw.cmd verify (Docker must be running AND the compose fixtures up: scripts\up.sh first, FixtureEdgeRowsTest fails without them); ui: npm run lint; npm test; npm run build.
 T04 changed: backend\\src\\main\\java\\com\\lifetrenz\\darp\\{org,TimeConfiguration,registry\\ConnectionResolver,web\\OrgController,web\\ApiExceptionHandler}, db\\migration\\V2__org.sql, tests under org\\. Live check: start scripts\\up.sh, java -jar backend\\target\\darp.jar, POST /api/v1/environments/{id}/org-sync twice.
 T17 (partial): Connections and Organisations pages are built and reviewed; the Data objects page waits for T05, so T17 stays unticked. Details in 'T17 partial'. After T05: add the Data objects page, rerun `npm run api:gen`, add its unit and e2e tests, tick T17.
-Next step: T07 (configs + preview; uses T06, see 'T06 report' for the API). T17's Data objects page can now be built (endpoints in 'T05 report'; run `npm run api:gen` with the backend on 8095 first). Still open: the T08 codec documents (see 'T08 partial'). Uncommitted: everything from T02b onward, T05 included (user said no commits); plan.md must stay out of any commit.
+Next step: T17 Data objects page, or the next backend card in plan 9 order (T09/T10; T08 codecs still need documents). T07 and its fix round are done and committed, not pushed (see 'T07 fix round'). ui\src\api\schema.d.ts is regenerated (catalog and archive-config endpoints included). plan.md and scripts\start-darp.* / stop-darp.* stay out of commits.
 
 ## T02b (three real ipd tables + seed; closes T02)
 Note: plan.md has no card named T02b; it was treated as the remaining part of T02 (plan 5.3). Input: fixtures\ipd-column-metadata.md (provided by the user; metadata only, taken from the v2qa catalog; count check 41/13/22 matched). Schema is `public` in DBs `ipd` and `ipd_restore` (as the earlier tables), not a schema named ipd.
@@ -290,3 +290,95 @@ Breaks (logs backend\target\t06-mutations-followup\*.log, removed by `mvnw clean
 - F5 in-memory number guard removed (non-finite read as 0): 4 failed (both properties; NonFiniteValuesTest memory numbers and Mongo).
 Result (with the -0 fix): `mvnw verify` 262 tests ran, 0 failed, 1 skipped (pre-existing posix); seed 20260618, 600 + 600 tries; check-no-secrets OK (210 files).
 Decimal128 negative zero (fixed): a stored -0 (also -0.00, -0E+3) passed isFinite() but the BSON library throws ArithmeticException converting it to BigDecimal, so RecordPredicate threw. It is now read as zero. Test NonFiniteValuesTest.decimal128NegativeZeroIsZeroInMemoryAndInMongo (seen failing with that exception first). MongoDB already treats -0 as 0, so the Mongo translator is unchanged; the test compares both on stored documents. Break F6 (fix removed, log backend\target\t06-mutations-followup\F6-negative-zero-fix-removed.log): that test failed, 46 eligibility tests ran; file restored.
+
+## T07 report (Configs + preview)
+Base = HEAD 0612256, clean apart from plan.md and scripts\{start,stop}-darp.*; head = same plus uncommitted files (user said no commit).
+New: backend\src\main\java\com\lifetrenz\darp\archive\ (10 files), web\ArchiveConfigController, db\migration\V4__config.sql (metadata DB only; applied so far to throwaway test databases; the local `darp` DB gets it at the next backend start). Changed: web\ApiExceptionHandler (504), application.yml (strict JSON). Tests: src\test\...\archive\{ArchivePreviewFixtureTest 4, ArchiveConfigApiTest 12, PreviewReaderTest 4}. No dependency change.
+Command: `.\mvnw.cmd -q verify` (Docker running, compose fixtures up): 282 ran, 0 failed, 1 skipped (posix). check-no-secrets OK (225 files). UI unchanged: lint OK, 46 tests passed, build OK.
+P-AC-04 (business 11, no site): eligible 105,053, unresolved 1,499. P-AC-05 (business 11, site 111): eligible 12,238 (Int32 6,104 + Int64 6,134), unresolved 15,740. Counts only; they move with the date.
+TDD: the first test (P-AC-04 through the API) was written first and failed with 404; the year-before-1 guard test also failed first. The other tests were written after the code; the deliberate breaks stand in for seeing them fail.
+Breaks (logs backend\target\t07-mutations\, removed by `mvnw clean`), each caught:
+B1 unknown canWrite accepted: activationNeedsAProvenReadOnlySource. B2 site of another business accepted: activationChecksTheSyncedOrganisation. B3 live schema not compared: activationNeedsTheLiveSchemaToMatchTheCatalog. B4 trigger allows edits: theDatabaseRefusesEveryEditOfAnActivatedVersion. B5 stored zone not used for month bucket: aZoneLessTimestampIsBucketed... B6 PG unresolved = eligible: p_ac_04, aZoneLessTimestampIsBucketed... B7 stored zone replaced by UTC: previewOfNothing... B8 no overall deadline: aPreviewThatDoesNotAnswerIsA504... B9 query timeout x30: aBlockedPostgresQueryIsCancelled... B10 previous active kept: draftActivateNewVersionAndDeactivate. B11 retention threshold 29: warnsAboutAMutableDateField... B12 unknown request fields ignored: invalidRulesAreRefusedWithTheReason. B13 Mongo unresolved = eligible: p_ac_05, mongoBucketsInTheCutoffZone... B14 Mongo month ignores cut-off zone: mongoBucketsInTheCutoffZone...
+Reviews: two passes by the same author (no subagents allowed), so not independent. Standards: no source writes (read-only PG pools; Mongo only aggregate/count/$collStats), no record content logged, identifiers from snapshots, values as parameters, injected clock. Spec: card Build and Done-when and the user's answers present. One defect found and fixed (retention of thousands of years gave a 502); 1 fix round.
+
+### Endpoints (for T17/T18), all under /api/v1
+- GET /archive-configs[?environmentId=] -> [ConfigView]; POST /archive-configs -> 201 ConfigView (draft version 1)
+- GET /archive-configs/{id} -> ConfigView; PUT /archive-configs/{id} replaces the draft and name (409 without a draft)
+- POST /archive-configs/{id}/versions -> 201, new draft copied from the latest (409 if a draft exists)
+- POST /archive-configs/{id}/activate {version, updatedAt} of the draft the caller saw, both required (422 refusal or missing fields, 409 draft changed, schema differs or no draft, 504 schema read timed out); POST /archive-configs/{id}/deactivate (409 if none active)
+- PUT /archive-configs/{id}/schedule {enabled, type?, zone?}; PUT /archive-configs/{id}/hold {onHold}
+- POST /archive-configs/{id}/preview -> {configId, version, eligible, unresolvedScope, oldest, newest, estimatedBytes, countsParentOnly, predicateText, histogramByMonth:[{month,count}], warnings} (504 on timeout, 502 source unreadable, 422 over MongoDB's memory limit)
+Request body: {environmentId, name, dataObjectId, storageLocationId, scope:{customerId?,businessId,siteId?}, ownership:{customerField?,businessField,siteField?}, dateField:{name,type:DATE|TIMESTAMP|INSTANT,storedZone?}, retention:{amount,unit:DAYS|MONTHS|YEARS}, cutoffZone, windowLowerBound?, conditions?:[{field,operator,values}], schedule?:{type:DAILY|WEEKLY|MONTHLY|CRON,zone}}. ConfigView = {id, environmentId, name, dataObjectId, schedule, onHold, createdAt, updatedAt, versions:[{version,status,storageLocationId,rule,schemaVersion,warnings,createdAt,updatedAt,activatedAt}]}.
+
+## T07 assumptions (assumption: confirm with the plan's author; user decisions first)
+User decisions: business required, site optional and belonging to it, customer optional and checked against synced org data. Cut-off zone required. Stored zone declared per object and column in the config, required for zone-less timestamps, no default, copied into each version, never taken from a site. UTC is used in fixture tests only and is UNCONFIRMED for the real service. Unresolved = T06's definition. Activation refuses unknown canWrite and a missing or inactive business or site. Preview is synchronous, parent object only (child objects are NOT in estimatedBytes), returns counts, dates and predicate text only. Schedule stores type and zone; T14 computes run times. P-AC-04 test uses business 11 with no site.
+Mine:
+1. Lifecycle DRAFT -> ACTIVE -> INACTIVE, one draft and one active per configuration; activating deactivates the previous one. Object and environment are fixed at creation (trigger). Name, schedule and hold live on the configuration and stay changeable.
+2. The trigger blocks UPDATE and DELETE of activated versions except ACTIVE -> INACTIVE, the direct INSERT of an ACTIVE or INACTIVE row, and TRUNCATE. Open: see 'T07 fix round'.
+3. Org checks (including the customer) run at activation only, not at save or preview. Business must belong to the given customer. The customer is filtered only when given.
+4. Preview previews the latest version (the draft when there is one); there is no version parameter. A draft is checked against the current catalog snapshot, an activated version against its own.
+5. Zones must be region ids (UTC, Europe/London); offsets such as +05:30 are refused because PostgreSQL reads their sign the other way.
+6. windowLowerBound must be before the cut-off when saved; retention reaching before year 1 is refused.
+7. Mutable-date-field warning is a HEURISTIC on the name only: contains updat, modif, edited or changed. It misses other names and may flag innocent ones.
+8. Short-retention warning: the cut-off is later than today minus 30 days, in the cut-off zone.
+9. Timeout: darp.preview.timeout-seconds, default 30, per query (PostgreSQL query timeout, Mongo maxTime), plus an overall deadline of timeout + 5 s. Fix round: see assumptions F1-F3.
+10. estimatedBytes = eligible x average record size: PostgreSQL pg_table_size / reltuples (TOAST included, indexes not), Mongo $collStats avgObjSize (uncompressed). Null without statistics.
+11. PostgreSQL counts come from one REPEATABLE READ transaction; the Mongo counts are separate reads and can differ under concurrent writes.
+12. Months are bucketed in the cut-off zone; oldest/newest are instants (ISO dates for DATE). A zone-less value in a repeated DST hour is shown with the earlier reading.
+13. Request bodies are strict for the whole API: unknown fields and fractional values for integers give 400. Stored JSON is read leniently.
+14. A version's schema_version is set at activation; a new version copies the latest one.
+
+Unclear: CRON has no expression field yet (T14 needs one). A column dropped after activation makes preview answer 502 "source database could not be read". The Mongo fingerprint comes from the first 500 documents (T05 assumption 2), so activation can answer 409 after old documents are removed. The list endpoint is not paged.
+
+## T07 fix round (after the independent review)
+Command: `.\mvnw.cmd -q verify` (Docker and compose fixtures up, compiled classes removed first): 303 ran, 0 failed, 1 skipped (posix); ArchiveConfigApiTest 24, ArchivePreviewFixtureTest 5, PreviewReaderTest 12. check-no-secrets OK (229 files). UI: api:gen run (the API schema changed), lint OK, 46 tests passed, build OK, Playwright 3/3 against the real backend. The local `darp` DB now has V4 applied, so a further edit of V4 needs a reset of that DB or a Flyway repair.
+
+Done: socket/connect timeouts on source PostgreSQL pools; the preview deadline cancels the running JDBC statement; the schema read at activation has a query timeout and a deadline; windowLowerBound before year 1 is 422 (reproduced first: saved with 201, preview 500 DateTimeException); activate carries {version, updatedAt}; TRUNCATE and direct insert of activated rows blocked; strictness moved to the web layer (web\StrictRequestBodies); allowDiskUse(false); countsParentOnly; race tests and the missing tests.
+
+Assumptions:
+F1. darp.source.socket-timeout-seconds = 60 (all read-only source PostgreSQL pools, so also org sync, introspection and later extraction: no single read may stay silent longer). connectTimeout = darp.connection-timeout-ms rounded up to seconds (3).
+F2. darp.preview.timeout-seconds = 30 per query, deadline +5 s. darp.activation.timeout-seconds = 30 per query, deadline +5 s. Registration and schema refresh have no query timeout (socket timeout only).
+F3. MongoDB operations cannot be cancelled from the client: maxTime ends them on the server. The Mongo client has no socket timeout.
+F4. The preview sets allowDiskUse(false) explicitly: MongoDB 6+ would otherwise use disk by default. Over the limit (error 292) the preview answers 422.
+F5. The index "one draft" cannot be reached through the API while the row lock exists, so its test uses two concurrent database transactions; "one active" is tested with one direct UPDATE. The early draft check in activate is redundant with the one under the lock.
+
+Breaks (logs backend\target\t07-fix-mutations\*.log, removed by `mvnw clean`), each caught with a named failing test; a first run was discarded because mvnw.cmd was not found, so no test ran. API = ArchiveConfigApiTest, RD = PreviewReaderTest, FX = ArchivePreviewFixtureTest:
+- R1-no-for-update: API.ofTwoSimultaneousActivationsExactlyOneSucceeds, API.ofTwoSimultaneousNewDraftsExactlyOneSucceeds
+- R2-no-draft-changed-check: API.aDraftEditedWhileItIsBeingActivatedIsNotActivated
+- R3-no-one-draft-index: API.theDatabaseAllowsOneDraftEvenForTwoSimultaneousWriters
+- R4-no-one-active-index: API.theDatabaseAllowsOneActiveVersion
+- T01-no-socket-connect-timeout: RD.aSourcePoolHasAConnectTimeoutAndGivesUpOnASilentRead
+- T02-deadline-does-not-cancel: RD.theOverallDeadlineCancelsABlockedQueryAndTheNextPreviewWorks, RD.theSchemaReadHasAQueryTimeoutAndADeadlineThatCancels
+- T03-mongo-months-no-maxtime: RD.everyMongoReadCarriesAMaxTimeAndUsesNoDisk
+- T04-mongo-count-no-maxtime: RD.everyMongoReadCarriesAMaxTimeAndUsesNoDisk
+- T05-mongo-collstats-no-maxtime: RD.everyMongoReadCarriesAMaxTimeAndUsesNoDisk
+- T06-mongo-no-504-mapping: RD.aMongoReadPastItsMaxTimeIsATimeout
+- T07-unresolved-no-query-timeout: RD.theUnresolvedCountHasAQueryTimeout
+- T08-size-no-query-timeout: RD.theSizeQueryHasAQueryTimeout
+- T09-schema-read-no-query-timeout: RD.theSchemaReadHasAQueryTimeoutAndADeadlineThatCancels
+- T10-activation-no-deadline: API.anActivationWhoseSchemaReadDoesNotAnswerIsA504
+- T11-mongo-schema-read-no-maxtime: RD.everyMongoReadCarriesAMaxTimeAndUsesNoDisk
+- M01-activated-uses-current-snapshot: API.anActivatedVersionIsPreviewedAgainstItsOwnSnapshot
+- M02-inactive-version-can-be-deleted: API.theDatabaseRefusesEveryEditOfAnActivatedVersion
+- M03-environment-can-change: API.theDatabaseRefusesEveryEditOfAnActivatedVersion
+- M04-missing-object-not-refused: API.activationRefusesAMissingObjectAndAnInactiveStorageLocation
+- M05-inactive-storage-not-refused: API.activationRefusesAMissingObjectAndAnInactiveStorageLocation
+- M06-mongo-canwrite-not-checked: API.aMongoSourceMustBeProvenReadOnlyAndMatchItsCatalogSchema
+- M07-mongo-schema-not-compared: API.aMongoSourceMustBeProvenReadOnlyAndMatchItsCatalogSchema
+- F04-extreme-lower-bound-accepted: FX.anExtremeWindowLowerBoundIsRefusedNamingTheField
+- F06-truncate-allowed: API.theDatabaseRefusesTruncateAndTheDirectInsertOfAnActivatedVersion
+- F06b-activated-insert-allowed: API.theDatabaseRefusesTruncateAndTheDirectInsertOfAnActivatedVersion
+- F07-requests-not-strict: API.invalidRulesAreRefusedWithTheReason
+- F07b-stored-rules-strict: API.aStoredRuleWithAnUnknownFieldIsStillRead
+- F08-disk-use-allowed: RD.aPreviewOverTheMongoMemoryLimitIsRefusedWithAClearMessage, RD.everyMongoReadCarriesAMaxTimeAndUsesNoDisk
+- F09-parent-only-false: API.previewOfNothingHasNoDatesAndNoBytesAndUsesTheCutoff
+
+Open, documented only (not fixed here):
+- The canWrite proof misses column-only INSERT/UPDATE grants in PostgreSQL and actions such as dropCollection in MongoDB (belongs to the T03 testers; separate follow-up).
+- A CRON schedule has nowhere to store its expression (T14).
+- A column dropped after activation makes preview answer 502, which does not name the cause.
+- MongoDB activation can answer 409 once old documents are archived, because the schema is read from the oldest 500 documents (not triggered in the POC, which never deletes source documents).
+- The table owner can disable the triggers; the schema_snapshot and data_object rows an activated version relies on are unprotected.
+
+Extreme dates in rule conditions (follow-up, fixed): reproduced first through the API on the fixtures (all saved with 201; preview: PostgreSQL timestamp +999999999 = 502, -999999999 = 200; MongoDB date +/-1000000000 = 500). A DATE, TIMESTAMP or INSTANT condition value outside the years 1 to 9999 is now 422 naming the field (assumption: that range; 9999-12-31 stays usable). Tests: ArchivePreviewFixtureTest.anExtremeDateInAConditionIsRefusedNamingTheField, ArchiveConfigApiTest.conditionDatesAreAcceptedOnlyFromYearOneToYear9999. Breaks C1 (check removed), C2 (DATE), C3 (TIMESTAMP), C4 (INSTANT) each caught.
+Final run: `mvnw verify` 305 ran, 0 failed, 1 skipped (posix); UI lint OK, 46 tests passed; check-no-secrets OK.

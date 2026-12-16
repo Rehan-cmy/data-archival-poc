@@ -3,9 +3,11 @@ package com.lifetrenz.darp.catalog;
 import static com.mongodb.client.model.Sorts.ascending;
 
 import com.lifetrenz.darp.registry.DatabaseType;
+import com.lifetrenz.darp.registry.ReadLimit;
 import com.lifetrenz.darp.registry.ResolvedConnection;
 import com.lifetrenz.darp.registry.SourceConnectionFactory;
 import com.mongodb.MongoException;
+import com.mongodb.MongoExecutionTimeoutException;
 import com.mongodb.client.MongoDatabase;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -18,6 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.TimeUnit;
 import org.bson.BsonArray;
 import org.bson.BsonDocument;
 import org.bson.BsonType;
@@ -75,10 +78,18 @@ public class MongoSchemaIntrospector implements SchemaIntrospector {
 
     @Override
     public Optional<ObjectSchema> introspect(ResolvedConnection connection, String objectName) {
+        return introspect(connection, objectName, ReadLimit.none());
+    }
+
+    @Override
+    public Optional<ObjectSchema> introspect(ResolvedConnection connection, String objectName, ReadLimit limit) {
+        // maxTime 0 means none
+        long max = limit.timeoutSeconds();
         try {
             MongoDatabase db = db(connection);
             boolean exists = false;
-            for (Document d : db.listCollections().filter(new Document("type", "collection"))) {
+            for (Document d : db.listCollections().filter(new Document("type", "collection"))
+                    .maxTime(max, TimeUnit.SECONDS)) {
                 String name = d.getString("name");
                 exists |= name.equals(objectName) && !name.startsWith("system.");
             }
@@ -89,7 +100,8 @@ public class MongoSchemaIntrospector implements SchemaIntrospector {
             Map<String, Integer> docsWithPath = new HashMap<>();
             int sampled = 0;
             for (BsonDocument doc : db.getCollection(objectName, BsonDocument.class)
-                    .find().sort(ascending("_id")).limit(SAMPLE_LIMIT)) {
+                    .find().sort(ascending("_id")).limit(SAMPLE_LIMIT).maxTime(max, TimeUnit.SECONDS)) {
+                limit.check();
                 sampled++;
                 Set<String> seenInDoc = new HashSet<>();
                 walk("", doc, types, seenInDoc);
@@ -111,13 +123,15 @@ public class MongoSchemaIntrospector implements SchemaIntrospector {
             definition.put("database", connection.database());
             definition.put("name", objectName);
             definition.put("paths", paths);
-            definition.put("indexes", indexes(db, objectName));
+            definition.put("indexes", indexes(db, objectName, max));
             Map<String, Object> stats = new LinkedHashMap<>();
             stats.put("sampledDocuments", sampled);
             stats.put("sampleLimit", SAMPLE_LIMIT);
             stats.put("sampleOrder", "_id ascending");
             stats.put("presencePercent", presence);
             return Optional.of(new ObjectSchema("", objectName, List.of("_id"), definition, stats));
+        } catch (MongoExecutionTimeoutException e) {
+            throw new SourceTimeoutException();
         } catch (MongoException e) {
             throw new SourceUnavailableException(e);
         }
@@ -127,9 +141,9 @@ public class MongoSchemaIntrospector implements SchemaIntrospector {
         return connections.mongo(connection).getDatabase(connection.database());
     }
 
-    private static List<Map<String, Object>> indexes(MongoDatabase db, String collection) {
+    private static List<Map<String, Object>> indexes(MongoDatabase db, String collection, long maxSeconds) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (Document ix : db.getCollection(collection).listIndexes()) {
+        for (Document ix : db.getCollection(collection).listIndexes().maxTime(maxSeconds, TimeUnit.SECONDS)) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", ix.getString("name"));
             List<Map<String, Object>> key = new ArrayList<>();
