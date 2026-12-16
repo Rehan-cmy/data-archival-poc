@@ -773,6 +773,30 @@ class ArchiveConfigApiTest {
         activate(id, 200);
     }
 
+    /** A snapshot stored before T05b has no "default" or "generated" keys, but the live definition has them. */
+    @SuppressWarnings("unchecked")
+    @Test
+    void aVersionOneSnapshotWithoutDefaultsMustBeRefreshedBeforeActivation() throws Exception {
+        long id = create(request());
+        assertThat(jdbc.queryForObject("SELECT definition::text FROM schema_snapshot WHERE data_object_id = ? "
+                + "AND version = 1", String.class, object)).doesNotContain("\"default\"", "\"generated\"");
+        Map<String, Object> now = new LinkedHashMap<>(liveDefinition);
+        now.put("columns", ((List<Map<String, Object>>) now.get("columns")).stream().map(c -> {
+            Map<String, Object> column = new LinkedHashMap<>(c);
+            column.put("default", null);
+            column.put("generated", null);
+            return column;
+        }).toList());
+        liveDefinition = now;
+
+        assertThat(activate(id, 409).get("detail").asText()).contains("refresh the data object first");
+
+        call(HttpMethod.POST, "/api/v1/data-objects/" + object + "/schema-refresh", null, 200);
+        activate(id, 200);
+        assertThat(jdbc.queryForObject("SELECT schema_version FROM archive_config_version WHERE config_id = ?",
+                Integer.class, id)).isEqualTo(2);
+    }
+
     @Test
     void anActivatedVersionIsPreviewedAgainstItsOwnSnapshot() throws Exception {
         long id = create(request());

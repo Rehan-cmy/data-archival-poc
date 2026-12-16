@@ -43,7 +43,7 @@ const relation = {
   constraintName: 'activity_audit_change_audit_id_fkey', childColumns: ['audit_id'], parentColumns: ['id'],
 }
 
-// The extra "sample", "default" and filter values must never reach the screen.
+// The server sends none of the SECRET values. They are added here so the page is shown to drop them if one arrives.
 const tableSchema = {
   objectId: 2, version: 1,
   definition: {
@@ -53,7 +53,7 @@ const tableSchema = {
       { name: 'audit_id', type: 'bigint', nullable: true },
     ],
     foreignKeys: [{ name: 'activity_audit_change_audit_id_fkey', columns: ['audit_id'], refTable: 'activity_audit', refColumns: ['id'] }],
-    indexes: [{ name: 'ix_partial', definition: "CREATE INDEX ix_partial ON public.t USING btree (id) WHERE (name = 'SECRET-FILTER')" }],
+    indexes: [{ name: 'ix_partial', unique: false, method: 'btree', columns: ['id'], partial: true, definition: 'SECRET-FILTER' }],
   },
   stats: { rowEstimate: 90000 },
 }
@@ -61,7 +61,7 @@ const collectionSchema = {
   objectId: 1, version: 1,
   definition: {
     kind: 'MONGODB', paths: [{ path: 'customerBusinessId', types: ['int', 'long'], values: ['SECRET-VALUE'] }],
-    indexes: [{ name: 'patient_1', key: [{ field: 'patientId', direction: '1' }], unique: false, sparse: false, partialFilter: '{"patientName":"SECRET-FILTER"}' }],
+    indexes: [{ name: 'patient_1', key: [{ field: 'patientId', direction: '1' }], unique: false, sparse: false, partial: true }],
   },
   stats: { sampledDocuments: 500, sampleLimit: 500, presencePercent: { customerBusinessId: 99 }, min: 'SECRET-MIN' },
 }
@@ -219,6 +219,7 @@ describe('DataObjectsPage details', () => {
     expect(await within(panel).findByRole('list', { name: 'Parents' })).toHaveTextContent('activity_audit (id)')
     expect(within(panel).queryByRole('list', { name: 'Children' })).toBeNull()
     expect(panel).toHaveTextContent('A relation appears only when both ends are registered')
+    expect(document.body.innerHTML).not.toContain('SECRET-DEFAULT')
     expect(document.body.innerHTML).not.toContain('SECRET')
   })
 

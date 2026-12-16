@@ -125,8 +125,10 @@ public class CatalogService {
 
     public CatalogViews.SchemaView schema(long objectId, Integer version) {
         repository.object(objectId).orElseThrow(() -> new NotFoundException("Data object", objectId));
-        return repository.snapshot(objectId, version)
+        CatalogViews.SchemaView stored = repository.snapshot(objectId, version)
                 .orElseThrow(() -> new NotFoundException("Schema version " + version + " of data object " + objectId + " not found"));
+        return new CatalogViews.SchemaView(stored.objectId(), stored.version(), stored.fingerprint(), stored.capturedAt(),
+                SchemaRedaction.redact(stored.definition()), SchemaRedaction.redactStats(stored.stats()));
     }
 
     private RegistryRepository.DatabaseRow source(long environmentId, long databaseId) {

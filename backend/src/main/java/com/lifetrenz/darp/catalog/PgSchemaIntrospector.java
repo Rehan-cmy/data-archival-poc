@@ -81,6 +81,7 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
     @Override
     public Optional<ObjectSchema> introspect(ResolvedConnection connection, String objectName, ReadLimit limit) {
         try (Connection c = connections.postgres(connection).getConnection()) {
+            pinSession(c, limit);
             List<Map<String, Object>> columns = columns(c, objectName, limit);
             if (columns.isEmpty()) {
                 return Optional.empty();
@@ -109,13 +110,34 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
         }
     }
 
+    /**
+     * The server writes defaults, predicates and type names according to the session, and they are part of the
+     * fingerprint. These settings last for one transaction, which the pool rolls back when the connection closes.
+     */
+    private void pinSession(Connection c, ReadLimit limit) throws SQLException {
+        c.setAutoCommit(false);
+        try (PreparedStatement ps = c.prepareStatement("""
+                SELECT set_config('search_path', quote_ident(?), true), set_config('TimeZone', 'UTC', true),
+                  set_config('IntervalStyle', 'postgres', true), set_config('DateStyle', 'ISO, MDY', true),
+                  set_config('quote_all_identifiers', 'off', true),
+                  set_config('standard_conforming_strings', 'on', true), set_config('bytea_output', 'hex', true),
+                  set_config('extra_float_digits', '1', true), set_config('lc_monetary', 'C', true)""")) {
+            limit.apply(ps);
+            ps.setString(1, schema);
+            ps.execute();
+        }
+    }
+
     private List<Map<String, Object>> columns(Connection c, String table, ReadLimit limit) throws SQLException {
         try (PreparedStatement ps = c.prepareStatement("""
-                SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), t.typname::text, a.attnotnull
+                SELECT a.attname::text, format_type(a.atttypid, a.atttypmod), t.typname::text, a.attnotnull,
+                  CASE WHEN a.attgenerated = '' THEN pg_get_expr(d.adbin, d.adrelid) END,
+                  CASE WHEN a.attgenerated <> '' THEN pg_get_expr(d.adbin, d.adrelid) END
                 FROM pg_attribute a
                 JOIN pg_class c ON c.oid = a.attrelid
                 JOIN pg_namespace n ON n.oid = c.relnamespace
                 JOIN pg_type t ON t.oid = a.atttypid
+                LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
                 WHERE n.nspname = ? AND c.relname = ? AND """ + TABLE_KINDS + """
                  AND a.attnum > 0 AND NOT a.attisdropped
                 ORDER BY a.attnum""")) {
@@ -130,6 +152,8 @@ public class PgSchemaIntrospector implements SchemaIntrospector {
                     col.put("type", rs.getString(2));
                     col.put("udt", rs.getString(3));
                     col.put("nullable", !rs.getBoolean(4));
+                    col.put("default", rs.getString(5));
+                    col.put("generated", rs.getString(6));
                     out.add(col);
                 }
             }

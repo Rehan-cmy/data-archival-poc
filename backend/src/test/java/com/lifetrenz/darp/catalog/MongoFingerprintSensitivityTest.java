@@ -10,6 +10,8 @@ import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import com.mongodb.client.MongoCollection;
 import com.mongodb.client.model.Filters;
+import com.mongodb.client.model.IndexOptions;
+import com.mongodb.client.model.Indexes;
 import com.mongodb.client.model.Updates;
 import java.util.List;
 import java.util.UUID;
@@ -103,6 +105,19 @@ class MongoFingerprintSensitivityTest {
         c.updateOne(Filters.eq("_id", 1), Updates.set("meta.port", 80));
 
         assertThat(fingerprint("c_nested")).isNotEqualTo(before);
+    }
+
+    @Test
+    void aChangedPartialFilterChangesTheFingerprint() {
+        MongoCollection<Document> c = collection("c_partial");
+        c.insertOne(new Document("_id", 1).append("v", 10));
+        c.createIndex(Indexes.ascending("v"), new IndexOptions().name("v_1").partialFilterExpression(Filters.gt("v", 1)));
+        String before = fingerprint("c_partial");
+
+        c.dropIndex("v_1");
+        c.createIndex(Indexes.ascending("v"), new IndexOptions().name("v_1").partialFilterExpression(Filters.gt("v", 2)));
+
+        assertThat(fingerprint("c_partial")).isNotEqualTo(before);
     }
 
     @Test

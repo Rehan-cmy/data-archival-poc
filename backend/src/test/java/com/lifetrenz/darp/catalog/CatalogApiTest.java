@@ -359,6 +359,153 @@ class CatalogApiTest {
                 .getStatusCode().value()).isEqualTo(404);
     }
 
+    // ---- column defaults (T05b)
+
+    static Map<String, Object> withDefault(Map<String, Object> column, String defaultValue, String generated) {
+        column.put("default", defaultValue);
+        column.put("generated", generated);
+        return column;
+    }
+
+    static ObjectSchema auditWithDefault(String defaultValue) {
+        return pgTable("activity_audit", List.of("id"), List.of(
+                withDefault(col("id", "bigint", "int8", false), null, null),
+                withDefault(col("business_id", "bigint", "int8", true), defaultValue, null)), List.of());
+    }
+
+    @Test
+    void aChangedColumnDefaultMakesVersionTwo() throws Exception {
+        PG_FAKE.objects.put("activity_audit", auditWithDefault("1"));
+        long id = registered("activity_audit").get("id").asLong();
+        PG_FAKE.objects.put("activity_audit", auditWithDefault("2"));
+
+        JsonNode r = refresh(id);
+
+        assertThat(r.get("changed").asBoolean()).isTrue();
+        assertThat(r.get("object").get("currentVersion").asInt()).isEqualTo(2);
+    }
+
+    /** A snapshot stored before defaults were recorded has no such keys: one refresh adds them, no later one does. */
+    @Test
+    void anObjectRegisteredWithoutDefaultsGoesToVersionTwoOnceAndStaysThere() throws Exception {
+        PG_FAKE.objects.put("activity_audit", audit());
+        long id = registered("activity_audit").get("id").asLong();
+        PG_FAKE.objects.put("activity_audit", auditWithDefault(null));
+
+        JsonNode first = refresh(id);
+        JsonNode second = refresh(id);
+        JsonNode third = refresh(id);
+
+        assertThat(first.get("changed").asBoolean()).isTrue();
+        assertThat(first.get("object").get("currentVersion").asInt()).isEqualTo(2);
+        assertThat(second.get("changed").asBoolean()).isFalse();
+        assertThat(third.get("changed").asBoolean()).isFalse();
+        assertThat(third.get("object").get("currentVersion").asInt()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM schema_snapshot", Integer.class)).isEqualTo(2);
+    }
+
+    // ---- what /schema may show (T05b): the stored definition is complete, the response is not
+
+    private static Map<String, Object> index(String name, String definition) {
+        return Map.of("name", name, "definition", definition);
+    }
+
+    private long registerPgWithIndexes(String defaultValue, List<Map<String, Object>> indexes) throws Exception {
+        ObjectSchema table = pgTable("activity_audit", List.of("id"), List.of(
+                withDefault(col("id", "bigint", "int8", false), defaultValue, null),
+                withDefault(col("total", "bigint", "int8", true), null, "(id * 4111)")), List.of());
+        table.definition().put("indexes", indexes);
+        PG_FAKE.objects.put("activity_audit", table);
+        return registered("activity_audit").get("id").asLong();
+    }
+
+    @Test
+    void theSchemaResponseHasNoColumnDefaultOrGeneratedExpressionButTheStoredDefinitionKeepsThem() throws Exception {
+        long id = registerPgWithIndexes("'SECRET-DEFAULT'::text", List.of());
+
+        for (String query : List.of("", "?version=1")) {
+            JsonNode columns = get("/api/v1/data-objects/" + id + "/schema" + query).get("definition").get("columns");
+
+            assertThat(columns).hasSize(2);
+            assertThat(columns.get(0).has("default")).as("default " + query).isFalse();
+            assertThat(columns.get(1).has("generated")).as("generated " + query).isFalse();
+            assertThat(columns.get(0).get("type").asText()).isEqualTo("bigint");
+        }
+        assertThat(jdbc.queryForObject("SELECT definition::text FROM schema_snapshot", String.class))
+                .contains("SECRET-DEFAULT", "(id * 4111)");
+    }
+
+    @Test
+    void theSchemaResponseCutsTheIndexPredicateAndSaysTheIndexIsPartial() throws Exception {
+        String on = " ON public.activity_audit USING btree ";
+        long id = registerPgWithIndexes(null, List.of(
+                index("plain", "CREATE INDEX plain" + on + "(id)"),
+                index("literal", "CREATE UNIQUE INDEX literal" + on + "(id) WHERE (note = 'SECRET it''s'::text)"),
+                index("quoted", "CREATE INDEX \"a WHERE b\"" + on + "(\"c WHERE d\", lower(' WHERE '::text)) WITH (note=' WHERE ')"),
+                index("both", "CREATE INDEX both" + on + "(\"c WHERE d\") WHERE (id > 4111)"),
+                index("broken", "CREATE INDEX broken" + on + "(id, 'SECRET WHERE ")));
+
+        for (String query : List.of("", "?version=1")) {
+            JsonNode ix = get("/api/v1/data-objects/" + id + "/schema" + query).get("definition").get("indexes");
+
+            assertThat(ix).extracting(i -> i.get("partial").asBoolean()).containsExactly(false, true, false, true, false);
+            assertThat(ix).allSatisfy(i -> assertThat(i.has("definition")).as("index text is never returned").isFalse());
+            assertThat(ix.get(1).get("unique").asBoolean()).isTrue();
+            assertThat(ix.get(1).get("method").asText()).isEqualTo("btree");
+            assertThat(ix.get(2).get("columns")).extracting(JsonNode::asText)
+                    .containsExactly("\"c WHERE d\"", "(expression)");
+            assertThat(ix.get(3).get("columns")).extracting(JsonNode::asText).containsExactly("\"c WHERE d\"");
+            assertThat(ix.get(4).has("columns")).as("text that cannot be read gives no columns").isFalse();
+            assertThat(ix.toString()).doesNotContain("SECRET", "4111");
+        }
+        assertThat(jdbc.queryForObject("SELECT definition::text FROM schema_snapshot", String.class)).contains("4111");
+    }
+
+    @Test
+    void theSchemaResponseReplacesTheMongoPartialFilterWithAFlag() throws Exception {
+        Map<String, Object> partial = new LinkedHashMap<>();
+        partial.put("name", "patient_1");
+        partial.put("partialFilter", "{\"patientName\": \"SECRET\"}");
+        Map<String, Object> full = new LinkedHashMap<>();
+        full.put("name", "_id_");
+        full.put("partialFilter", null);
+        MONGO_FAKE.objects.put("api_audit_log", new ObjectSchema("", "api_audit_log", List.of("_id"),
+                Map.of("kind", "MONGODB", "name", "api_audit_log", "paths", List.of(), "indexes", List.of(partial, full)),
+                Map.of()));
+        register("local", "ipd-clinical", "api_audit_log");
+        long id = get("/api/v1/environments/" + envId("local") + "/data-objects").get(0).get("id").asLong();
+
+        for (String query : List.of("", "?version=1")) {
+            JsonNode ix = get("/api/v1/data-objects/" + id + "/schema" + query).get("definition").get("indexes");
+
+            assertThat(ix).extracting(i -> i.get("partial").asBoolean()).containsExactly(true, false);
+            assertThat(ix).allSatisfy(i -> assertThat(i.has("partialFilter")).isFalse());
+            assertThat(ix.toString()).doesNotContain("SECRET");
+        }
+    }
+
+    @Test
+    void theSchemaResponseReturnsOnlyListedKeys() throws Exception {
+        Map<String, Object> column = withDefault(col("id", "bigint", "int8", false), null, null);
+        column.put("comment", "SECRET-COLUMN");
+        ObjectSchema table = pgTable("activity_audit", List.of("id"), List.of(column), List.of());
+        table.definition().put("check", "SECRET-TOP");
+        table.definition().put("indexes", List.of(Map.of("name", "ix", "definition",
+                "CREATE INDEX ix ON public.activity_audit USING btree (id)", "comment", "SECRET-INDEX")));
+        table.definition().put("foreignKeys", List.of(Map.of("name", "fk", "columns", List.of("id"),
+                "refSchema", "public", "refTable", "other", "refColumns", List.of("id"), "comment", "SECRET-FK")));
+        PG_FAKE.objects.put("activity_audit", new ObjectSchema(table.schemaName(), table.name(), table.primaryKey(),
+                table.definition(), Map.of("rowEstimate", 5, "mostCommonValues", "SECRET-STATS")));
+        long id = registered("activity_audit").get("id").asLong();
+
+        JsonNode response = get("/api/v1/data-objects/" + id + "/schema");
+
+        assertThat(response.toString()).doesNotContain("SECRET");
+        assertThat(response.get("definition").get("columns").get(0).get("name").asText()).isEqualTo("id");
+        assertThat(response.get("definition").get("foreignKeys").get(0).get("refTable").asText()).isEqualTo("other");
+        assertThat(response.get("stats").get("rowEstimate").asInt()).isEqualTo(5);
+    }
+
     @Test
     void statisticsAloneNeverChangeTheFingerprint() throws Exception {
         PG_FAKE.objects.put("activity_audit", audit());

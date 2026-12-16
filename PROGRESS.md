@@ -8,7 +8,7 @@
 - [x] T05 Catalog — V3__catalog.sql, PG + Mongo introspection (read-only, metadata only), SHA-256 fingerprint, 6 endpoints + available/list, relations only when both ends registered; `mvnw verify` 202 tests ran, 0 failed, 1 skipped (pre-existing posix assumption); live run against the compose fixtures: 4 objects registered, relation present, refresh keeps v1; two review passes, 0 fix rounds; not committed
 - [x] T06 Eligibility + translators — pure-Java rule model, CutoffCalculator, PgPredicateTranslator, MongoFilterTranslator, RecordPredicate, PredicateText (package com.lifetrenz.darp.eligibility); jqwik SQL == memory == Mongo (600 + 600 tries, seed 20260618); `mvnw verify` 255 tests ran, 0 failed, 1 skipped (pre-existing posix); assumptions listed in 'T06 assumptions'; committed as 7328f8f
 - [x] T07 Configs + preview — V4__config.sql (immutability trigger), config lifecycle, preview for PostgreSQL and MongoDB, P-AC-04/05 through the API; fix round after independent review done: `mvnw verify` 305 tests ran, 0 failed, 1 skipped (pre-existing posix); 33 fix-round breaks all caught; Playwright 3/3; committed as 'T07: archive configs and preview', not pushed; see 'T07 report' and 'T07 fix round'
-- [ ] T05b Column defaults (follow-up to T05) — defaults in the snapshot definition and in the fingerprint, both introspectors, T05 fingerprint tests; see 'Spec reconciliation (16 Dec)'
+- [x] T05b Column defaults (follow-up to T05) — PostgreSQL column defaults and generated expressions are in the definition and fingerprint; MongoDB has no defaults and is unchanged; /schema returns only listed keys. reviewed by independent session 16 Dec; fix round done; 325 backend tests (1 skipped), 70 UI tests, 4 e2e passed. The 3 PostgreSQL objects are at version 2, Mongo at version 1; not committed; see 'T05b report' and 'T05b fix round'
 - [ ] T08 Storage + codecs — PARTIAL (not ticked): storage part built and reviewed (LocalArchiveStorage, key rules, ArchiveText, contract suite); PgRowCodec, MongoDocCodec, RecordHasher, codec matrix NOT built (documents missing, see 'T08 partial'); not committed
 - [ ] T09 Writers
 - [ ] T07b Config additions (follow-up to T07) — V4_1 migration (never edit V4): schedule, hold reason, sub-folder, max_records_per_run; customer filled from the business and filtering eligibility; see 'Spec reconciliation (16 Dec)'
@@ -411,10 +411,38 @@ Process: only the first test (register body) was written and seen failing before
 Done (UI and tests only): PostgreSQL index text is now uniqueness, method and key columns; an element with a quoted or numeric literal shows as "(expression)"; WHERE, INCLUDE and storage options are not shown; an index with a WHERE clause is marked "(partial)" (follow-up; replaces the PostgreSQL part of assumption 10); text that cannot be read shows "definition not shown". Messages for an unknown ?object= and for no environment. Tests for Children, the View button in the Available table, reload after refresh, and object ids in the mocks. The e2e spec fails unless clicks equal the number of objects missing at the start.
 Checks: `npm run lint` clean; `npm test` 74 passed (was 61; Playwright not rerun after the "(partial)" follow-up); `npm run build` OK; `npx playwright test` 4 passed on an empty darp_e2e (4 of 4 registered by button), rerun of data-objects reported "already registered, Register NOT exercised"; darp_e2e dropped. Backend unchanged, `mvnw verify` not run; check-no-secrets OK.
 Open notes:
-- (a) The backend still returns index WHERE text and the Mongo partialFilter; to be fixed in T05b.
+- (a) The backend still returns index WHERE text and the Mongo partialFilter; to be fixed in T05b. Fixed in T05b.
 - (b) Mongo field names that come from data would display.
 - (c) Tests for the Kind and Key columns and the pending (disabled) state are missing. The Version column is now covered by the reload-after-refresh test.
 - (d) T17 was not strictly test-first.
+
+## T05b report (16 Dec): as first built; see the fix round below
+Base d1fcaa0, nothing committed or staged. No subagents. No migration; V3 and V4 untouched.
+Supersedes T05 assumption 1 (fingerprint contents) and the T05 fix-round statement that a default change does not change the fingerprint.
+Decisions (user): Mongo unchanged and stays at version 1; the full default is stored and fingerprinted and removed only from the /schema response; index predicates and Mongo partial filters are redacted in the response only; generated expressions are stored under `generated`, separate from `default`; the four local objects were refreshed, history kept.
+Built: every PostgreSQL column now has `default` and `generated` keys (null when none). `SchemaRedaction` removes both from /schema, cuts the index WHERE clause and replaces the Mongo `partialFilter`, adding `partial` to every index. The page reads `partial`.
+Assumptions (confirm with the plan's author):
+- `generated` is left out of /schema too, for the same reason as `default` (the decision named only `default`).
+- An index text whose quotes or brackets cannot be followed is left out of the response.
+- Introspection pins search_path (to the introspected schema), TimeZone (UTC) and IntervalStyle for its transaction, because PostgreSQL writes defaults and predicates according to the session. The list of pinned settings is completed in 'T05b fix round'.
+Checks: `mvnw clean verify` 315 ran, 0 failed, 1 skipped (before: 305); `npm test` 75 passed (before: 74); lint and build OK; Playwright 4 passed on an empty darp_e2e (4 of 4 registered by button), darp_e2e dropped; `api:gen` left schema.d.ts byte-identical; check-no-secrets OK. 13 deliberate breaks, each failed a named test, code restored byte for byte.
+Live on the darp database: activity_audit, activity_audit_change, discount_item_transaction 1 -> 2, a second refresh stayed 2; api_audit_log stayed 1. No configuration versions exist locally, so none needed re-creating.
+Test-first: the introspector, redaction and UI tests failed before their code. The two version-2 API tests and the index-predicate and partial-filter fingerprint tests passed from the start (guards); the breaks show they can fail.
+Open notes:
+- (a) Closed in the fix round: index text is no longer returned.
+- (b) Identity columns (GENERATED AS IDENTITY) are not recorded: a change to identity does not change the fingerprint.
+- (c) Default and filter text stays in the metadata database.
+
+## T05b fix round (16 Dec)
+Reviewed by an independent session 16 Dec; fix round done. Single fix round, no re-review. Nothing committed or staged; no subagents; V3 and V4 untouched.
+Session settings pinned for the introspection transaction, one set_config statement: search_path (the introspected schema), TimeZone UTC, IntervalStyle postgres, DateStyle ISO MDY, quote_all_identifiers off, standard_conforming_strings on, bytea_output hex, extra_float_digits 1, lc_monetary C.
+Not pinned: every other setting. No other one is known to change the text of a default or index; this was not checked setting by setting.
+Tests per setting (PostgreSQL 16): removing the pin fails a test for search_path, TimeZone, quote_all_identifiers, standard_conforming_strings, bytea_output, extra_float_digits. IntervalStyle is covered only together with the others in the session test (not broken on its own). No test can fail for DateStyle (the JDBC driver sends ISO at connect, which wins over the URL options) or lc_monetary (the test image showed the same money text for another locale): with both pins removed the suite still passed.
+/schema is an allow-list (assumption to confirm): definition kind, schema, database, name, primaryKey; columns name, type, udt, nullable; foreignKeys name, columns, refSchema, refTable, refColumns; paths path, types; PostgreSQL indexes name, unique, method, columns, partial; MongoDB indexes name, key (field, direction), unique, sparse, expireAfterSeconds, partial; stats rowEstimate, sampledDocuments, sampleLimit, sampleOrder, presencePercent; plus objectId, version, fingerprint, capturedAt.
+Response change: PostgreSQL indexes no longer carry the definition text; the server reads method and columns from it (moved from the page), a key element with a literal is "(expression)". schema.d.ts unchanged (definition is untyped). Storage and fingerprints unchanged.
+Also: activation test against a version-1 snapshot without default/generated (409, then refresh and activate); the session test sets both JVM zones explicitly; the page test keeps SECRET-DEFAULT in the mock.
+Checks: `mvnw clean verify` 325 ran, 0 failed, 1 skipped (before: 315); `npm test` 70 passed (before: 75; the 8 page-side index parsing tests became 3, the cases moved to SchemaRedactionTest); lint and build OK; Playwright 4 passed on an empty darp_e2e (4 of 4 registered by button), darp_e2e dropped. The 4 fingerprints computed there with the new pins equal the current ones in darp (compared by SELECT; darp not refreshed or changed). check-no-secrets OK after renaming a regex constant it mistook for a secret.
+Deliberate breaks, each failed the intended test, code restored: 5 pin removals, 4 index-reading rules, allow-list copying every key, activation without the fingerprint check, and in the UI the "(partial)" text, the method/columns guard and a rendered column default.
 
 ## Spec reconciliation (16 Dec)
 Record only: nothing in this section is implemented. Decisions are the user's unless marked "Note".
@@ -431,9 +459,9 @@ Keys (T09)
 
 T05b (new card, small): column defaults
 - Column defaults go in the snapshot definition AND in the fingerprint (TDD 4.2, dev plan T05).
-- Update both introspectors.
+- Only the PostgreSQL introspector changes: MongoDB has no column defaults (user decision, 16 Dec).
 - Change the T05 fingerprint tests: a default change now changes the fingerprint, a re-ANALYZE still does not.
-- Refresh then produces version 2 for existing objects. Locally the four registered objects get version 2 on refresh.
+- Refresh then produces version 2 for existing PostgreSQL objects. Locally the 3 PostgreSQL objects went to version 2; the Mongo object stays at version 1.
 - Any configuration activated against version 1 needs a new version or a local reset.
 
 T08

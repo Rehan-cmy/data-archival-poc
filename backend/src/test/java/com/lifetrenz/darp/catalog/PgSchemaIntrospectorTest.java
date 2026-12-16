@@ -82,6 +82,23 @@ class PgSchemaIntrospectorTest {
     }
 
     @Test
+    void everyColumnCarriesItsDefaultAndItsGeneratedExpressionUnderSeparateKeys() throws Exception {
+        try (Connection c = DriverManager.getConnection(PG.getJdbcUrl().replace("localhost", "127.0.0.1"), "tester", PW);
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE other.defaults (id bigint PRIMARY KEY, plain integer, fixed integer DEFAULT 7, "
+                    + "doubled integer GENERATED ALWAYS AS (plain * 2) STORED)");
+        }
+        ObjectSchema s = new PgSchemaIntrospector(factory, "other").introspect(conn, "defaults").orElseThrow();
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> cols = (List<Map<String, Object>>) s.definition().get("columns");
+        assertThat(cols).extracting(c -> c.get("name")).containsExactly("id", "plain", "fixed", "doubled");
+        assertThat(cols).allSatisfy(c -> assertThat(c).containsKeys("default", "generated"));
+        assertThat(cols).extracting(c -> c.get("default")).containsExactly(null, null, "7", null);
+        assertThat(cols).extracting(c -> c.get("generated")).containsExactly(null, null, null, "(plain * 2)");
+    }
+
+    @Test
     void foreignKeysAndIndexesComeFromTheCatalogs() {
         ObjectSchema child = introspector.introspect(conn, "activity_audit_change").orElseThrow();
         ObjectSchema parent = introspector.introspect(conn, "activity_audit").orElseThrow();
@@ -136,7 +153,8 @@ class PgSchemaIntrospectorTest {
     void theSchemaNameIsAConfigurationValueNotAConstantInTheQueries() {
         PgSchemaIntrospector other = new PgSchemaIntrospector(factory, "other");
 
-        assertThat(other.available(conn)).extracting(AvailableObject::name).containsExactly("elsewhere");
+        assertThat(other.available(conn)).extracting(AvailableObject::name).contains("elsewhere")
+                .doesNotContain("activity_audit");
         assertThat(other.introspect(conn, "elsewhere").orElseThrow().schemaName()).isEqualTo("other");
     }
 }

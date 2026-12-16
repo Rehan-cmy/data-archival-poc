@@ -10,6 +10,7 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.TimeZone;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -121,21 +122,114 @@ class PgFingerprintSensitivityTest {
     }
 
     @Test
-    void columnDefaultChangeDoesNotChangeTheFingerprint() throws SQLException {
-        ddl("CREATE TABLE t_default (id bigint PRIMARY KEY, v integer, w text)");
-        String before = fingerprint("t_default");
+    void addingChangingAndDroppingAColumnDefaultEachChangeTheFingerprint() throws SQLException {
+        ddl("CREATE TABLE t_default (id bigint PRIMARY KEY, v integer)");
 
-        ddl("ALTER TABLE t_default ALTER COLUMN v SET DEFAULT 7",
-                "ALTER TABLE t_default ALTER COLUMN w SET DEFAULT 'x'");
-        assertThat(fingerprint("t_default")).as("default added").isEqualTo(before);
+        String[] added = beforeAndAfter("t_default", "ALTER TABLE t_default ALTER COLUMN v SET DEFAULT 7");
+        String[] changed = beforeAndAfter("t_default", "ALTER TABLE t_default ALTER COLUMN v SET DEFAULT 8");
+        String[] dropped = beforeAndAfter("t_default", "ALTER TABLE t_default ALTER COLUMN v DROP DEFAULT");
 
-        ddl("ALTER TABLE t_default ALTER COLUMN v SET DEFAULT 8", "ALTER TABLE t_default ALTER COLUMN w DROP DEFAULT");
-        assertThat(fingerprint("t_default")).as("default changed or dropped").isEqualTo(before);
+        assertThat(added[1]).as("default added").isNotEqualTo(added[0]);
+        assertThat(changed[1]).as("default changed").isNotEqualTo(changed[0]);
+        assertThat(dropped[1]).as("default dropped").isNotEqualTo(dropped[0]);
+        assertThat(dropped[1]).as("back to no default").isEqualTo(added[0]);
+    }
+
+    @Test
+    void aChangedGeneratedExpressionChangesTheFingerprint() throws SQLException {
+        ddl("CREATE TABLE t_gen (id bigint PRIMARY KEY, v integer, g integer GENERATED ALWAYS AS (v * 2) STORED)");
+
+        String[] fp = beforeAndAfter("t_gen", "ALTER TABLE t_gen DROP COLUMN g",
+                "ALTER TABLE t_gen ADD COLUMN g integer GENERATED ALWAYS AS (v * 3) STORED");
+
+        assertThat(fp[1]).isNotEqualTo(fp[0]);
+    }
+
+    @Test
+    void aChangedIndexPredicateChangesTheFingerprint() throws SQLException {
+        ddl("CREATE TABLE t_partial (id bigint PRIMARY KEY, v integer)",
+                "CREATE INDEX t_partial_v ON t_partial (v) WHERE v > 1");
+
+        String[] fp = beforeAndAfter("t_partial", "DROP INDEX t_partial_v",
+                "CREATE INDEX t_partial_v ON t_partial (v) WHERE v > 2");
+
+        assertThat(fp[1]).isNotEqualTo(fp[0]);
+    }
+
+    /** The server writes defaults and predicates according to the session; the fingerprint must not depend on it. */
+    @Test
+    void theSessionSearchPathAndTimeZoneDoNotChangeTheFingerprint() throws SQLException {
+        ddl("CREATE TYPE mood AS ENUM ('ok')",
+                "CREATE TABLE t_session (id bigserial PRIMARY KEY, m mood DEFAULT 'ok', "
+                        + "at timestamptz DEFAULT '2020-01-01 00:00:00+00', span interval DEFAULT '1 day 2 hours')",
+                "CREATE INDEX t_session_at ON t_session (id) WHERE at > '2020-01-01 00:00:00+00'");
+
+        TimeZone original = TimeZone.getDefault();
+        try {
+            // the driver sends the JVM zone when it opens a connection; a new connection id opens a new pool.
+            // Both zones are set here, so they differ on every machine.
+            TimeZone.setDefault(TimeZone.getTimeZone("America/New_York"));
+            ResolvedConnection baseline = new ResolvedConnection(8, "ipd-service", DatabaseRole.SOURCE,
+                    DatabaseType.POSTGRESQL, url, "tester", PW, null, null);
+            String expected = CanonicalJson.fingerprint(introspector.introspect(baseline, "t_session").orElseThrow()
+                    .definition());
+
+            TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"));
+            ResolvedConnection elsewhere = new ResolvedConnection(9, "ipd-service", DatabaseRole.SOURCE,
+                    DatabaseType.POSTGRESQL, url + (url.contains("?") ? "&" : "?")
+                    + "options=-c%20search_path%3Dpg_catalog%20-c%20IntervalStyle%3Diso_8601", "tester", PW, null, null);
+
+            assertThat(CanonicalJson.fingerprint(introspector.introspect(elsewhere, "t_session").orElseThrow()
+                    .definition())).isEqualTo(expected);
+        } finally {
+            TimeZone.setDefault(original);
+        }
+    }
+
+    /** The fingerprint through a session that starts with {@code setting} must equal the usual one. */
+    private static void assertSameUnder(String table, String setting) {
+        String expected = fingerprint(table);
+        ResolvedConnection other = new ResolvedConnection(10, "ipd-service", DatabaseRole.SOURCE,
+                DatabaseType.POSTGRESQL, url + (url.contains("?") ? "&" : "?") + "options=-c%20"
+                + setting.replace("=", "%3D"), "tester", PW, null, null);
+
+        assertThat(CanonicalJson.fingerprint(introspector.introspect(other, table).orElseThrow().definition()))
+                .as(setting).isEqualTo(expected);
+    }
+
+    @Test
+    void quoteAllIdentifiersDoesNotChangeTheFingerprint() throws SQLException {
+        ddl("CREATE TABLE t_quote (id bigint PRIMARY KEY, v text DEFAULT 'a')");
+
+        assertSameUnder("t_quote", "quote_all_identifiers=on");
+    }
+
+    @Test
+    void standardConformingStringsDoesNotChangeTheFingerprint() throws SQLException {
+        ddl("CREATE TABLE t_strings (id bigint PRIMARY KEY, v text DEFAULT E'a\\\\b')",
+                "CREATE INDEX t_strings_v ON t_strings (id) WHERE v <> E'c\\\\d'");
+
+        assertSameUnder("t_strings", "standard_conforming_strings=off");
+    }
+
+    @Test
+    void byteaOutputDoesNotChangeTheFingerprint() throws SQLException {
+        ddl("CREATE TABLE t_bytea (id bigint PRIMARY KEY, v bytea DEFAULT decode('4142', 'hex'), "
+                + "w bytea DEFAULT '\\x4142'::bytea)");
+
+        assertSameUnder("t_bytea", "bytea_output=escape");
+    }
+
+    @Test
+    void extraFloatDigitsDoesNotChangeTheFingerprint() throws SQLException {
+        ddl("CREATE TABLE t_float (id bigint PRIMARY KEY, v float8 DEFAULT '0.30000000000000004'::float8)");
+
+        assertSameUnder("t_float", "extra_float_digits=-15");
     }
 
     @Test
     void reAnalyzeAndRowChangesDoNotChangeTheFingerprintButMoveTheEstimate() throws SQLException {
-        ddl("CREATE TABLE t_rows (id bigint PRIMARY KEY, v integer)");
+        ddl("CREATE TABLE t_rows (id bigint PRIMARY KEY, v integer DEFAULT 7)");
         String before = fingerprint("t_rows");
         Object estimateBefore = introspector.introspect(conn, "t_rows").orElseThrow().stats().get("rowEstimate");
 
