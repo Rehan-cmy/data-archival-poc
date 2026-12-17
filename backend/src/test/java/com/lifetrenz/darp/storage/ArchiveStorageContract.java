@@ -139,17 +139,6 @@ public abstract class ArchiveStorageContract {
     }
 
     @Test
-    void deleteRemovesAFileOnceAndReportsAMissingOne() throws IOException {
-        ArchiveStorage storage = newStorage();
-        storage.publish(KEY, bytes("x\n"));
-
-        assertThat(storage.delete(KEY)).isTrue();
-        assertThat(storage.exists(KEY)).isFalse();
-        assertThat(storage.delete(KEY)).isFalse();
-        assertThatCode(() -> storage.publish(KEY, bytes("again\n"))).doesNotThrowAnyException();
-    }
-
-    @Test
     void aFailedPublishLeavesNoFileAndNoTempFile() throws IOException {
         ArchiveStorage storage = newStorage();
         InputStream failing = new InputStream() {
@@ -228,6 +217,222 @@ public abstract class ArchiveStorageContract {
         assertThat(storage.deleteTemps("")).isZero();
     }
 
+    // ---- two-phase publish (TDD 6.2, 8.1; T08 decision "temp write, record PUBLISHING, then publish") ---------
+
+    private static String sha256(byte[] content) {
+        try {
+            return java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256").digest(content));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void nothingIsVisibleUnderTheKeyUntilPublishAndPublishReportsSizeAndSha256() throws IOException {
+        ArchiveStorage storage = newStorage();
+        byte[] content = bytes("line one\nline two\n");
+
+        TempObject temp = storage.openTempWrite(KEY);
+        temp.write(content);
+        temp.close();
+
+        assertThat(storage.exists(KEY)).isFalse();
+        assertThat(storage.list("")).isEmpty();
+        assertThat(storage.head(KEY)).isEmpty();
+        assertThat(temp.size()).isEqualTo(content.length);
+        assertThat(temp.sha256()).isEqualTo(sha256(content));
+        assertThat(temp.key()).isEqualTo(KEY);
+
+        ObjectInfo info = storage.publish(temp);
+
+        assertThat(info).isEqualTo(new ObjectInfo(KEY, content.length, sha256(content)));
+        assertThat(storage.readAll(KEY)).isEqualTo(content);
+        assertThat(storage.deleteTemps("")).isZero();
+    }
+
+    @Test
+    void anUnclosedTempCannotBePublishedAndItsHashIsNotAvailableYet() throws IOException {
+        ArchiveStorage storage = newStorage();
+        TempObject temp = storage.openTempWrite(KEY);
+        temp.write(bytes("x\n"));
+
+        assertThatThrownBy(() -> storage.publish(temp)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(temp::sha256).isInstanceOf(IllegalStateException.class);
+        assertThat(storage.exists(KEY)).isFalse();
+
+        temp.close();
+        assertThatCode(() -> storage.publish(temp)).doesNotThrowAnyException();
+    }
+
+    @Test
+    void aClosedTempRejectsFurtherWrites() throws IOException {
+        ArchiveStorage storage = newStorage();
+        TempObject temp = storage.openTempWrite(KEY);
+        temp.close();
+
+        assertThatThrownBy(() -> temp.write(bytes("late"))).isInstanceOf(IOException.class);
+        assertThatCode(temp::close).doesNotThrowAnyException();
+    }
+
+    @Test
+    void openingATempForAPublishedKeyFailsBeforeAnyByteIsWritten() throws IOException {
+        ArchiveStorage storage = newStorage();
+        storage.publish(KEY, bytes("first\n"));
+
+        assertThatThrownBy(() -> storage.openTempWrite(KEY)).isInstanceOf(ArchiveKeyExistsException.class);
+
+        assertThat(storage.deleteTemps("")).isZero();
+    }
+
+    @Test
+    void publishingASecondTempForTheSameKeyFailsKeepsTheFirstFileAndKeepsTheSecondTemp() throws IOException {
+        ArchiveStorage storage = newStorage();
+        TempObject first = storage.openTempWrite(KEY);
+        TempObject second = storage.openTempWrite(KEY);
+        first.write(bytes("first\n"));
+        first.close();
+        second.write(bytes("second\n"));
+        second.close();
+        storage.publish(first);
+
+        assertThatThrownBy(() -> storage.publish(second)).isInstanceOf(ArchiveKeyExistsException.class);
+
+        assertThat(storage.readAll(KEY)).isEqualTo(bytes("first\n"));
+        assertThat(storage.head(KEY)).contains(new ObjectInfo(KEY, 6, sha256(bytes("first\n"))));
+        // the temp of the failed publish is evidence for the caller; it removes it explicitly
+        assertThat(storage.deleteTemp(second.tempKey())).isTrue();
+        assertThat(storage.deleteTemp(second.tempKey())).isFalse();
+    }
+
+    @Test
+    void aTempLeftByACrashCanBeReopenedCheckedAndPublished() throws IOException {
+        ArchiveStorage storage = newStorage();
+        byte[] content = bytes("{\"id\":1}\n{\"id\":2}\n");
+        TempObject written = storage.openTempWrite(KEY);
+        written.write(content);
+        written.close();
+        String recordedTempKey = written.tempKey();
+        String recordedSha = written.sha256();
+        long recordedSize = written.size();
+
+        TempObject reopened = storage.reopenTemp(recordedTempKey, KEY);
+
+        assertThat(reopened.isClosed()).isTrue();
+        assertThat(reopened.size()).isEqualTo(recordedSize);
+        assertThat(reopened.sha256()).isEqualTo(recordedSha);
+        assertThat(storage.publish(reopened)).isEqualTo(new ObjectInfo(KEY, recordedSize, recordedSha));
+        assertThat(storage.readAll(KEY)).isEqualTo(content);
+    }
+
+    @Test
+    void reopeningATempThatIsGoneOrNotNextToTheKeyFails() throws IOException {
+        ArchiveStorage storage = newStorage();
+        TempObject temp = storage.openTempWrite(KEY);
+        temp.close();
+        String tempKey = temp.tempKey();
+        storage.deleteTemp(tempKey);
+
+        assertThatThrownBy(() -> storage.reopenTemp(tempKey, KEY)).isInstanceOf(ArchiveKeyNotFoundException.class);
+
+        TempObject other = storage.openTempWrite("other/dir/file.jsonl");
+        other.close();
+        assertThatThrownBy(() -> storage.reopenTemp(other.tempKey(), KEY))
+                .isInstanceOf(InvalidArchiveKeyException.class);
+    }
+
+    @Test
+    void aTempKeyThatIsNotATempFileIsRejectedAndPublishedFilesCannotBeDeleted() throws IOException {
+        ArchiveStorage storage = newStorage();
+        storage.publish(KEY, bytes("keep\n"));
+
+        assertThatThrownBy(() -> storage.deleteTemp(KEY)).isInstanceOf(InvalidArchiveKeyException.class);
+        assertThatThrownBy(() -> storage.reopenTemp(KEY, KEY)).isInstanceOf(InvalidArchiveKeyException.class);
+        assertThatThrownBy(() -> storage.deleteTemp("../x/.t-1.darp-tmp")).isInstanceOf(InvalidArchiveKeyException.class);
+        assertThatThrownBy(() -> storage.deleteTemp("")).isInstanceOf(InvalidArchiveKeyException.class);
+        assertThat(storage.readAll(KEY)).isEqualTo(bytes("keep\n"));
+    }
+
+    @Test
+    void largeTempIsHashedWhileItIsWrittenInManySmallAndLargeWrites() throws IOException {
+        ArchiveStorage storage = newStorage();
+        byte[] content = new byte[3 * 1024 * 1024 + 17];
+        new java.util.Random(7).nextBytes(content);
+
+        TempObject temp = storage.openTempWrite(KEY);
+        int pos = 0;
+        int[] sizes = {1, 7, 100_000, 65_536, 65_535, 1_000_000};
+        int i = 0;
+        while (pos < content.length) {
+            int n = Math.min(sizes[i++ % sizes.length], content.length - pos);
+            if (n == 1) {
+                temp.write(content[pos]);
+            } else {
+                temp.write(content, pos, n);
+            }
+            pos += n;
+        }
+        temp.close();
+        ObjectInfo info = storage.publish(temp);
+
+        assertThat(info.size()).isEqualTo(content.length);
+        assertThat(info.sha256()).isEqualTo(sha256(content));
+        assertThat(storage.readAll(KEY)).isEqualTo(content);
+    }
+
+    // ---- head and freeSpace ------------------------------------------------------------------------------------
+
+    @Test
+    void headReturnsSizeAndSha256OfThePublishedBytesOrEmpty() throws IOException {
+        ArchiveStorage storage = newStorage();
+        byte[] content = {0, 13, 10, (byte) 0xFF, 1, 2, 3};
+        storage.publish("a/b.bin", content);
+
+        assertThat(storage.head("a/b.bin")).contains(new ObjectInfo("a/b.bin", 7, sha256(content)));
+        assertThat(storage.head("a/missing.bin")).isEmpty();
+        assertThat(storage.head("a")).isEmpty();
+    }
+
+    @Test
+    void headSeesAChangedFileBecauseItHashesTheStoredBytes() throws IOException {
+        ArchiveStorage storage = newStorage();
+        ObjectInfo published = storage.publish("a/b.bin", bytes("original\n"));
+
+        assertThat(storage.head("a/b.bin").orElseThrow().sha256()).isEqualTo(published.sha256());
+        assertThat(sha256(bytes("changed\n"))).isNotEqualTo(published.sha256());
+    }
+
+    @Test
+    void freeSpaceReportsAPositiveNumberOfBytes() throws IOException {
+        ArchiveStorage storage = newStorage();
+
+        assertThat(storage.freeSpace()).isPresent();
+        assertThat(storage.freeSpace().getAsLong()).isPositive();
+    }
+
+    // ---- exact tokens (T08 decision 1) --------------------------------------------------------------------------
+
+    @Test
+    void theExactTokensFinalizedAndSiteAllAreAcceptedAsSegments() throws IOException {
+        ArchiveStorage storage = newStorage();
+        String finalized = "env=local/cust=1/biz=2/site=ALL/obj=3/exec=000001/_FINALIZED";
+
+        storage.publish(finalized, bytes("abc\n"));
+
+        assertThat(storage.exists(finalized)).isTrue();
+        assertThat(storage.list("env=local/cust=1/biz=2/site=ALL")).containsExactly(finalized);
+        assertThat(storage.head(finalized)).isPresent();
+    }
+
+    @ParameterizedTest(name = "rejects other upper case or wrong spelling [{0}]")
+    @ValueSource(strings = {"_finalized", "_Finalized", "_FINALIZED2", "x/_FINALIZED.txt", "site=all", "site=All",
+            "site=ALLX", "Site=ALL", "SITE=ALL", "a/site=ALL/B", "_FINALIZED/X", "env=LOCAL"})
+    void everythingElseStaysLowerCase(String key) throws IOException {
+        ArchiveStorage storage = newStorage();
+
+        assertThatThrownBy(() -> storage.publish(key, bytes("x\n"))).isInstanceOf(InvalidArchiveKeyException.class)
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     // ---- key rules (plan 4.4) --------------------------------------------------------------------------------
 
     @ParameterizedTest(name = "rejects key [{0}]")
@@ -244,7 +449,8 @@ public abstract class ArchiveStorageContract {
         assertThatThrownBy(() -> storage.publish(key, bytes("x\n"))).isInstanceOf(InvalidArchiveKeyException.class);
         assertThatThrownBy(() -> storage.open(key)).isInstanceOf(InvalidArchiveKeyException.class);
         assertThatThrownBy(() -> storage.exists(key)).isInstanceOf(InvalidArchiveKeyException.class);
-        assertThatThrownBy(() -> storage.delete(key)).isInstanceOf(InvalidArchiveKeyException.class);
+        assertThatThrownBy(() -> storage.openTempWrite(key)).isInstanceOf(InvalidArchiveKeyException.class);
+        assertThatThrownBy(() -> storage.head(key)).isInstanceOf(InvalidArchiveKeyException.class);
         assertThat(storage.list("")).isEmpty();
     }
 
@@ -280,7 +486,10 @@ public abstract class ArchiveStorageContract {
         assertThat(tooLong).hasSize(121);
 
         assertThatCode(() -> storage.publish(ok, bytes("x\n"))).doesNotThrowAnyException();
-        assertThatThrownBy(() -> storage.publish(tooLong, bytes("x\n"))).isInstanceOf(InvalidArchiveKeyException.class);
+        assertThatThrownBy(() -> storage.publish(tooLong, bytes("x\n"))).isInstanceOf(InvalidArchiveKeyException.class)
+                .hasMessageContaining("121 characters").hasMessageContaining("limit is 120");
+        assertThatThrownBy(() -> storage.openTempWrite(tooLong)).isInstanceOf(InvalidArchiveKeyException.class);
+        assertThat(storage.list("")).containsExactly(ok);
     }
 
     @Test

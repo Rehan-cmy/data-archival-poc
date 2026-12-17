@@ -170,16 +170,17 @@ class LocalArchiveStorageTest extends ArchiveStorageContract {
     }
 
     @Test
-    void deleteRemovesAReadOnlyPublishedFile() throws IOException {
+    void deleteTempClearsTheReadOnlyFlagOfOneTemp() throws IOException {
         Path root = newRoot();
         LocalArchiveStorage storage = new LocalArchiveStorage(root);
-        storage.publish("a/ro.jsonl", bytes("x\n"));
-        Path file = root.resolve("a").resolve("ro.jsonl");
+        TempObject temp = storage.openTempWrite("a/ro.jsonl");
+        temp.close();
+        Path file = root.resolve(temp.tempKey());
         assumeTrue(Files.getFileAttributeView(file, java.nio.file.attribute.DosFileAttributeView.class) != null,
                 "needs the DOS attribute view (Windows)");
         Files.setAttribute(file, "dos:readonly", true);
 
-        assertThat(storage.delete("a/ro.jsonl")).isTrue();
+        assertThat(storage.deleteTemp(temp.tempKey())).isTrue();
 
         assertThat(file).doesNotExist();
     }
