@@ -496,3 +496,15 @@ Deviations to tell the author
 Also tell the author
 - Keys: `site=ALL` follows TDD 7.1, but plan 4.4 bans upper case.
 - Whether the record hash includes the newline is ambiguous in TDD 7.2 and 7.4 (our assumption: it does not).
+
+## T08 decisions (17 Dec, before building; nothing implemented yet)
+Decisions are the user's. Items marked "needs confirmation from plan author" are not yet confirmed by the author.
+1. `_FINALIZED` and `site=ALL` are built in T08 (exact tokens in ArchiveKeys; everything else stays lower case).
+2. Object folder names (`data/{objectName}/`): a name that is already lower-case is used as is; a name with capitals becomes the lower-cased name plus a short hash. The real name stays in the manifest. Needs confirmation from plan author.
+3. The 120-character limit applies to the whole key. A longer key fails with a clear error; it is never cut silently. Needs confirmation from plan author.
+4. `real` is written in the shortest float form (not widened to double). A test must show it reads back to the same value.
+5. Mongo Canonical EJSON is compacted, one document per line. Spaces inside string values are never changed.
+6. The sidecar `id` for an ObjectId is `{"$oid":"..."}`.
+7. Codec matrix tests use Testcontainers only (never the compose source databases or v2qa).
+8. T08 only reports `freeSpace`. Note for T10: T10 does the free-space threshold check before each part (TDD 8.2) and refuses with a retryable STORAGE error when below it.
+9. Build on the current defaults ("-Infinity" token; Java 21 shortest round-trip doubles, keep -0.0; escape only quote, backslash and control characters; no newline in the record hash; sidecar `n` starts at 1). They stay marked "to be confirmed before any real archive": changing one later changes record hashes. Needs confirmation from plan author.
