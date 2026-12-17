@@ -28,6 +28,13 @@ class StorageSourceRulesTest {
                 "PrintWriter"), 8);
     }
 
+    /** The writers write the lines of archive files (plan 4.4 LF only): same rules as the codecs. */
+    @Test
+    void noPlatformLineEndingCallInTheWriterMainSources() throws IOException {
+        scan("archivewriter", List.of("lineSeparator", "println", "%n", "\\r\\n", "Files.writeString", "FileWriter",
+                "PrintWriter", "ATOMIC_MOVE", "REPLACE_EXISTING"), 8);
+    }
+
     private static void scan(String packageName, List<String> forbidden, int atLeast) throws IOException {
         Path dir = Path.of("src", "main", "java", "com", "lifetrenz", "darp", packageName);
         List<String> hits = new ArrayList<>();
