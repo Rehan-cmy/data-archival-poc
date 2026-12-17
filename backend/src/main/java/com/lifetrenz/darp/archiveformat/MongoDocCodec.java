@@ -85,7 +85,7 @@ public final class MongoDocCodec implements RecordCodec<BsonDocument> {
      * value of another type, and the re-encoded line would be identical, so nothing would notice. Which names count is
      * decided by the driver itself: the text is read back in place and must give the same document. Normal DBRef
      * fields ($ref, $id, $db) pass because the driver reads them as plain fields. Only documents with a "$" name pay
-     * for the extra read. The error names the field, never a value.
+     * for the extra read. The error never prints the field name or a value (a field name can hold real data).
      */
     private static void requireReadsBackAsThisDocument(String documentText, BsonDocument document, String dollarName) {
         boolean same;
@@ -95,19 +95,11 @@ public final class MongoDocCodec implements RecordCodec<BsonDocument> {
             same = false;
         }
         if (!same) {
-            throw new RecordCodecException("A document has the field name '" + printable(dollarName)
-                    + "', which the Extended JSON parser reads as a type wrapper, so it would come back as another "
-                    + "value; it cannot be written without changing it");
+            // The field name is document data and may hold real values, so the message never prints it.
+            throw new RecordCodecException("A document has a field name starting with '$' (" + dollarName.length()
+                    + " characters) that the Extended JSON parser reads as a type wrapper, so it would come back as "
+                    + "another value; it cannot be written without changing it");
         }
-    }
-
-    private static String printable(String name) {
-        StringBuilder shown = new StringBuilder();
-        for (int i = 0; i < name.length() && i < 40; i++) {
-            char c = name.charAt(i);
-            shown.append(c >= 0x20 && c < 0x7f ? c : '?');
-        }
-        return name.length() > 40 ? shown + "..." : shown.toString();
     }
 
     private static void appendValue(StringBuilder out, BsonValue value, String field) {

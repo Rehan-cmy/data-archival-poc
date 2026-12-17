@@ -168,11 +168,20 @@ public final class PgRowCodec implements RecordCodec<List<Object>> {
         } catch (java.sql.SQLFeatureNotSupportedException e) {
             if (spec.type() == PgType.TEXT && raw.length >= 12 && raw[0] == 0
                     && java.nio.ByteBuffer.wrap(raw).getInt(8) == BPCHAR_OID) {
+                BINARY_CHAR_ARRAY_DECODES.incrementAndGet();
                 return decodeBinaryTextArray(raw, spec); // the driver cannot read char(n)[] in binary
             }
             throw new RecordCodecException("Column '" + spec.name() + "' of type " + spec.type().jdbcName
                     + "[] arrived in binary transfer mode, which the driver cannot read for this type; the "
                     + "extraction connection must be opened with binaryTransfer=false");
+        } catch (SQLException | RuntimeException e) {
+            if (spec.type() == PgType.NUMERIC && !(e instanceof RecordCodecException)) {
+                // The driver cannot read NaN or Infinity inside numeric[] (it fails with its own exception).
+                throw new RecordCodecException("Column '" + spec.name() + "' holds a numeric[] value that the "
+                        + "driver cannot read (NaN or Infinity inside an array); it cannot be written without "
+                        + "changing it");
+            }
+            throw e;
         } finally {
             array.free();
         }
@@ -180,27 +189,60 @@ public final class PgRowCodec implements RecordCodec<List<Object>> {
 
     private static final int BPCHAR_OID = 1042;
 
+    /** How many char(n)[] values were decoded by {@link #decodeBinaryTextArray}; lets a test prove the path runs. */
+    static final java.util.concurrent.atomic.AtomicLong BINARY_CHAR_ARRAY_DECODES =
+            new java.util.concurrent.atomic.AtomicLong();
+
     /**
      * A binary char(n)[] value: header (dimension count, flags, element type, then size and lower bound per
      * dimension; the bounds were already checked) and then, in row-major order, a 4-byte length (-1 for NULL) and the
      * UTF-8 bytes of each element, blank padding included, the same text the text form gives.
      */
+    /** Test entry: decodes a binary char(n)[] value (bytes as the driver receives them) for the named column. */
+    static List<Object> decodeBinaryCharArray(byte[] raw, String column) {
+        return decodeBinaryTextArray(raw, new Spec(column, "character(3)[]", PgType.TEXT, true));
+    }
+
     private static List<Object> decodeBinaryTextArray(byte[] raw, Spec spec) {
+        RecordCodecException unreadable = new RecordCodecException(
+                "Column '" + spec.name() + "' has an array value that cannot be read");
+        if (raw.length < 12) {
+            throw unreadable;
+        }
         java.nio.ByteBuffer in = java.nio.ByteBuffer.wrap(raw);
         int dimensions = in.getInt(0);
-        if (dimensions < 1) {
+        if (dimensions < 0 || dimensions > 6 || raw.length < 12 + 8 * dimensions) {
+            throw unreadable;
+        }
+        if (dimensions == 0) {
+            if (raw.length != 12) {
+                throw unreadable; // bytes after the header of an empty array
+            }
             return new ArrayList<>();
         }
         int[] sizes = new int[dimensions];
+        long elements = 1;
         for (int d = 0; d < dimensions; d++) {
             sizes[d] = in.getInt(12 + 8 * d);
+            if (sizes[d] < 1) {
+                throw unreadable; // PostgreSQL never stores a zero or negative dimension
+            }
+            elements *= sizes[d];
+            if (elements > raw.length / 4) {
+                throw unreadable; // every element has at least its 4-byte length
+            }
         }
         in.position(12 + 8 * dimensions);
+        List<Object> result;
         try {
-            return decodeLevel(in, sizes, 0);
-        } catch (java.nio.BufferUnderflowException | NegativeArraySizeException e) {
-            throw new RecordCodecException("Column '" + spec.name() + "' has an array value that cannot be read");
+            result = decodeLevel(in, sizes, 0);
+        } catch (java.nio.BufferUnderflowException | IllegalArgumentException e) {
+            throw unreadable;
         }
+        if (in.hasRemaining()) {
+            throw unreadable; // bytes left over after the last element
+        }
+        return result;
     }
 
     private static List<Object> decodeLevel(java.nio.ByteBuffer in, int[] sizes, int level) {
@@ -210,7 +252,10 @@ public final class PgRowCodec implements RecordCodec<List<Object>> {
                 list.add(decodeLevel(in, sizes, level + 1));
             } else {
                 int length = in.getInt();
-                if (length < 0) {
+                if (length < -1) {
+                    throw new IllegalArgumentException("bad element length");
+                }
+                if (length == -1) {
                     list.add(null);
                 } else {
                     byte[] bytes = new byte[length];

@@ -72,7 +72,7 @@ class MongoDocCodecWrapperNamesTest {
         BsonDocument doc = wrap(new BsonDocument("$numberInt", new BsonString("SECRET-VALUE")));
 
         assertThatThrownBy(() -> CODEC.encode(doc)).isInstanceOf(RecordCodecException.class)
-                .hasMessageContaining("Extended JSON").hasMessageContaining("$numberInt")
+                .hasMessageContaining("Extended JSON").hasMessageNotContaining("$numberInt")
                 .hasMessageNotContaining("SECRET");
     }
 
@@ -181,10 +181,15 @@ class MongoDocCodecWrapperNamesTest {
     }
 
     @Test
-    void theErrorNamesTheFieldNameButNeverTheValue() {
+    void theErrorNeverPrintsTheFieldNameOrTheValue() {
         BsonDocument doc = wrap(new BsonDocument("$date", new BsonString("PATIENT-SECRET")));
 
         assertThatThrownBy(() -> CODEC.encode(doc)).isInstanceOf(RecordCodecException.class)
-                .hasMessageContaining("$date").hasMessageNotContaining("PATIENT-SECRET");
+                .hasMessageContaining("Extended JSON").hasMessageNotContaining("$date")
+                .hasMessageNotContaining("PATIENT-SECRET");
+        // a field name can itself be real data: a name that starts with $ but holds an identifier
+        BsonDocument named = wrap(new BsonDocument("$date", new BsonString("x")).append("$PATIENT-4711", new BsonString("y")));
+        assertThatThrownBy(() -> CODEC.encode(named)).isInstanceOf(RecordCodecException.class)
+                .hasMessageNotContaining("4711").hasMessageNotContaining("PATIENT");
     }
 }

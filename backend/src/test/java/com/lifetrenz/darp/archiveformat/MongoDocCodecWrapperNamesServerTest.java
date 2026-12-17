@@ -73,7 +73,7 @@ class MongoDocCodecWrapperNamesServerTest {
             BsonDocument fromServer = coll.find().first();
             assertThat(fromServer).isEqualTo(doc);
             assertThatThrownBy(() -> CODEC.encode(fromServer)).isInstanceOf(RecordCodecException.class)
-                    .hasMessageContaining("$numberInt");
+                    .hasMessageContaining("Extended JSON").hasMessageNotContaining("$numberInt");
         }
     }
 

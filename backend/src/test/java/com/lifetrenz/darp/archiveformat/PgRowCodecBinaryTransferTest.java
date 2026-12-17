@@ -133,6 +133,25 @@ class PgRowCodecBinaryTransferTest {
     private record Compared(String problem, boolean defaultWentBinary, boolean forcedWasBinary, String textOutcome) {
     }
 
+    /** On the forced connection every supported type is enabled for binary except json, jsonb and enums (text only). */
+    private static boolean forcedExpectedBinary(String type, boolean enumType) {
+        return !enumType && !type.startsWith("json");
+    }
+
+    /** What the driver sends in binary by default (after prepareThreshold): numbers, temporal types, uuid, bytea and most arrays. */
+    private static boolean defaultExpectedBinary(String type, boolean enumType) {
+        if (enumType || type.startsWith("json") || type.startsWith("boolean") || type.startsWith("char")
+                || type.startsWith("text") && !type.endsWith("[]") || type.startsWith("varchar") && !type.endsWith("[]")) {
+            return false;
+        }
+        if (type.endsWith("[]")) {
+            return type.startsWith("smallint") || type.startsWith("integer") || type.startsWith("bigint")
+                    || type.startsWith("real") || type.startsWith("double") || type.startsWith("text")
+                    || type.startsWith("varchar");
+        }
+        return true;
+    }
+
     private static String shortText(String s) {
         return s.length() > 90 ? s.substring(0, 90) + "..." : s;
     }
@@ -164,6 +183,31 @@ class PgRowCodecBinaryTransferTest {
         }
         boolean defaultBinary = defaults.stream().anyMatch(Read::binary);
         boolean forcedBinary = forcedReads.stream().allMatch(Read::binary);
+        // an unexpected exception (anything that is neither a line nor a RecordCodecException refusal) is a failure
+        // in every mode, even when all modes fail the same way
+        if (expected.startsWith("ERROR")) {
+            problems.add("text mode gave an unexpected " + expected);
+        }
+        for (Read r : defaults) {
+            if (r.outcome().startsWith("ERROR")) {
+                problems.add("default connection gave an unexpected " + r.outcome());
+                break;
+            }
+        }
+        for (Read r : forcedReads) {
+            if (r.outcome().startsWith("ERROR")) {
+                problems.add("forced binary gave an unexpected " + r.outcome());
+                break;
+            }
+        }
+        // binary mode must really have been active in every case where the driver is able to use it
+        if (forcedBinary != forcedExpectedBinary(type, enumType)) {
+            problems.add("forced connection binary=" + forcedBinary + ", expected " + forcedExpectedBinary(type, enumType));
+        }
+        if (defaultBinary != defaultExpectedBinary(type, enumType)) {
+            problems.add("default connection binary after the threshold=" + defaultBinary + ", expected "
+                    + defaultExpectedBinary(type, enumType));
+        }
         BINARY_REPORT.put(type + " " + expression, "default connection binary after threshold: " + defaultBinary
                 + ", forced binary every time: " + forcedBinary + ", outcome " + shortText(expected));
         String problem = problems.isEmpty() ? null
@@ -264,6 +308,11 @@ class PgRowCodecBinaryTransferTest {
             String table = table("numeric[]", expression);
             PgRowCodec codec = new PgRowCodec(List.of(new PgColumn("v", "numeric[]")));
             String inText = textOutcome(table, codec);
+            assertThat(inText).as("%s in text mode: a line or a refusal naming the column, never another exception",
+                    expression).doesNotStartWith("ERROR");
+            if (expression.contains("NaN") || expression.contains("Infinity")) {
+                assertThat(inText).as("NaN or Infinity inside numeric[]").startsWith("REFUSED").contains("'v'");
+            }
             for (Connection c : List.of(byDefault, forced)) {
                 for (Read r : readMany(c, table, codec, 8)) {
                     boolean same = r.outcome().equals(inText);
@@ -276,6 +325,110 @@ class PgRowCodecBinaryTransferTest {
                 }
             }
         }
+    }
+
+    // ---- text arrays with awkward elements: fixed expected output, text and binary ------------------------------------
+
+    private static final String EMOJI = "\ud83d\ude00";
+    private static final String ARABIC = "\u0645\u0631\u062d\u0628\u0627";
+
+    /** SQL literal for one element: E'...' with backslashes and quotes doubled, or NULL. */
+    private static String sql(String raw) {
+        return raw == null ? "NULL" : "E'" + raw.replace("\\", "\\\\").replace("'", "''") + "'";
+    }
+
+    /** JSON text of one element as the canonical line writes it (quote, backslash and control characters escaped). */
+    private static String json(String raw, int width) {
+        if (raw == null) {
+            return "null";
+        }
+        String padded = width > 0 ? raw + " ".repeat(width - raw.codePointCount(0, raw.length())) : raw;
+        return "\"" + padded.replace("\\", "\\\\").replace("\"", "\\\"").replace("\t", "\\t") + "\"";
+    }
+
+    private static String sqlArray(String cast, String... raw) {
+        return "ARRAY[" + String.join(",", java.util.Arrays.stream(raw).map(PgRowCodecBinaryTransferTest::sql).toList())
+                + "]::" + cast;
+    }
+
+    private static String line(int width, String... raw) {
+        return "{\"v\":[" + String.join(",", java.util.Arrays.stream(raw).map(e -> json(e, width)).toList()) + "]}";
+    }
+
+    /** Reads the value in every mode and requires the line to be exactly the expected one (and no mode to differ). */
+    private static Compared fixed(String type, String expression, String expectedLine) throws Exception {
+        Compared r = compare(type, expression, false);
+        assertThat(r.problem()).as("%s %s", type, shortText(expression)).isNull();
+        assertThat(r.textOutcome()).isEqualTo("LINE " + expectedLine);
+        return r;
+    }
+
+    private static final String[] AWKWARD = {"a,b", "{x}", "}{", " lead", "trail ", "  both  ", "tab\there", "x\"y",
+            "back\\\"quote", "end\\", EMOJI + " emoji", ARABIC, ",", "{", "}", "", "NULL", null, "a\\b"};
+
+    @Test
+    void textArraysWithCommasBracesSpacesTabsBackslashesQuotesAndEmojiGiveTheFixedLineInEveryMode() throws Exception {
+        for (String type : List.of("text[]", "varchar(30)[]")) {
+            fixed(type, sqlArray(type, AWKWARD), line(0, AWKWARD));
+        }
+    }
+
+    @Test
+    void theAwkwardElementsAreWhatThisTestThinksTheyAre() {
+        // guards the helpers: a backslash before a quote is one backslash and one quote, escaped as \\ and \"
+        assertThat(json("back\\\"quote", 0)).isEqualTo("\"back\\\\\\\"quote\"");
+        assertThat(sql("back\\\"quote")).isEqualTo("E'back\\\\\"quote'");
+        assertThat(json("tab\there", 0)).isEqualTo("\"tab\\there\"");
+    }
+
+    @Test
+    void aTwoDimensionalTextArrayWithAwkwardElementsGivesTheFixedLineInEveryMode() throws Exception {
+        fixed("text[]", "ARRAY[[" + sql("a,b") + "," + sql("q\\\"") + "],[NULL," + sql(EMOJI) + "]]::text[]",
+                "{\"v\":[[" + json("a,b", 0) + "," + json("q\\\"", 0) + "],[null," + json(EMOJI, 0) + "]]}");
+    }
+
+    // ---- char(n)[] in binary: the codec's own decoder ----------------------------------------------------------------
+
+    /** Like fixed(), and proves the codec's own char(n)[] decoder ran for every read on the forced connection. */
+    private static void fixedAndDecodedByTheCodec(String type, String expression, String expectedLine) throws Exception {
+        long before = PgRowCodec.BINARY_CHAR_ARRAY_DECODES.get();
+        fixed(type, expression, expectedLine);
+        assertThat(PgRowCodec.BINARY_CHAR_ARRAY_DECODES.get() - before)
+                .as("the char(n)[] raw-bytes decoder ran on each of the 4 forced binary reads of %s", shortText(expression))
+                .isEqualTo(4);
+    }
+
+    @Test
+    void charArraysWithNullEmojiArabicQuotesAndBackslashesAreDecodedFromBinaryAndGiveTheFixedLine() throws Exception {
+        String[] raw = {"ab", null, "c\"d", "x\\y", ARABIC, EMOJI, "a,b", "{}", "\\\"", "q'r"};
+        fixedAndDecodedByTheCodec("char(8)[]", sqlArray("char(8)[]", raw), line(8, raw));
+    }
+
+    @Test
+    void aTwoDimensionalCharArrayIsDecodedFromBinaryInRowMajorOrder() throws Exception {
+        fixedAndDecodedByTheCodec("char(3)[]", "ARRAY[['ab','cd'],['ef',NULL],[NULL,'g']]::char(3)[]",
+                "{\"v\":[[\"ab \",\"cd \"],[\"ef \",null],[null,\"g  \"]]}");
+    }
+
+    @Test
+    void anEmptyAndANullCharArrayAreHandledInBinary() throws Exception {
+        fixedAndDecodedByTheCodec("char(3)[]", "'{}'::char(3)[]", "{\"v\":[]}");
+        long before = PgRowCodec.BINARY_CHAR_ARRAY_DECODES.get();
+        fixed("char(3)[]", "NULL::char(3)[]", "{\"v\":null}");
+        assertThat(PgRowCodec.BINARY_CHAR_ARRAY_DECODES.get() - before).as("SQL NULL never reaches the decoder").isZero();
+    }
+
+    @Test
+    void aCharArrayOfMoreThan64KilobytesIsDecodedFromBinary() throws Exception {
+        int count = 30_000; // 30,000 elements of 4 + 3 bytes: about 210 KB, more than 64 KB
+        StringBuilder expected = new StringBuilder("{\"v\":[");
+        for (int i = 1; i <= count; i++) {
+            expected.append(i > 1 ? "," : "").append(i % 5 == 0 ? "null" : "\"ab \"");
+        }
+        expected.append("]}");
+        fixedAndDecodedByTheCodec("char(3)[]",
+                "ARRAY(SELECT CASE WHEN g % 5 = 0 THEN NULL ELSE 'ab' END FROM generate_series(1," + count + ") g)::char(3)[]",
+                expected.toString());
     }
 
     // ---- scalars: the same line in text and binary mode ------------------------------------------------------------
