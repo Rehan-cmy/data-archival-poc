@@ -50,7 +50,9 @@ public class PreviewService {
         ArchiveRepository.VersionRow version = versions.get(versions.size() - 1);
         CatalogViews.ObjectView object = configs.object(config);
         int schema = version.status() == ArchiveViews.Status.DRAFT ? object.currentVersion() : version.schemaVersion();
-        ResolvedRule rule = rules.resolve(configs.snapshot(object.id(), schema), version.rule());
+        // the customer is filled in and checked as create and PUT do: a draft saved before the rule still previews
+        ArchiveViews.RuleSpec stored = configs.resolvedCustomer(config.environmentId(), version.rule());
+        ResolvedRule rule = rules.resolve(configs.snapshot(object.id(), schema), stored);
         RegistryRepository.DatabaseRow db = configs.source(object);
         PreviewReader.Data data = read(readers.get(db.type()), configs.connect(db), rule);
 

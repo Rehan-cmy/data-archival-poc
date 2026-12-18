@@ -482,6 +482,11 @@ T07b (before T10)
 - Add: schedule time, day and cron expression; hold reason; sub-folder.
 - Customer: the spec wins. Every configuration has exactly one customer (BR-01). Derive it from the business when omitted, and filter eligibility on it together with business and site (TDD 6.3; SCOPE_MATCH in 7.7).
 - After the customer change: re-run P-AC-04 and P-AC-05, report any count change, and include customer in the independent SQL of the tests.
+- Deferred from thin slice (C0; this list did not exist before the review, created with the fix round):
+  - schedule columns (schedule time, day and cron expression): T14
+  - max_records_per_run (per configuration, default 5,000,000): T10
+- Open after C0 review: the first-batch 500 on create was not reproduced; unhandled errors now log the stack trace (ApiExceptionHandler). A DB trigger refusal through the API still returns 500 and should map to 409 later.
+- Objects without a customer owner field skip the customer fill and check (eligibility cannot constrain a customer there); activation skips it too.
 
 T13
 - Add the `allow_restore_to_source` column.

@@ -91,12 +91,14 @@ public class ArchiveConfigService {
                 .orElseThrow(() -> new NotFoundException("Data object", r.dataObjectId()));
         source(object);
         long storage = storage(r.storageLocationId());
-        rules.resolve(snapshot(object.id(), object.currentVersion()), r.rule());
+        String subFolder = subFolder(r.subFolder());
+        ArchiveViews.RuleSpec rule = resolvedCustomer(r.environmentId(), r.rule());
+        rules.resolve(snapshot(object.id(), object.currentVersion()), rule);
         ArchiveViews.ScheduleSpec schedule = schedule(r.schedule());
         try {
             long id = tx.execute(status -> {
                 long configId = repository.insertConfig(r.environmentId(), name, object.id(), schedule, clock.instant());
-                repository.insertDraft(configId, 1, storage, r.rule(), object.currentVersion(), clock.instant());
+                repository.insertDraft(configId, 1, storage, rule, object.currentVersion(), subFolder, clock.instant());
                 return configId;
             });
             return get(id);
@@ -118,17 +120,20 @@ public class ArchiveConfigService {
         }
         CatalogViews.ObjectView object = object(config);
         long storage = storage(r.storageLocationId());
-        rules.resolve(snapshot(object.id(), object.currentVersion()), r.rule());
+        String subFolder = subFolder(r.subFolder());
+        ArchiveViews.RuleSpec rule = resolvedCustomer(config.environmentId(), r.rule());
+        rules.resolve(snapshot(object.id(), object.currentVersion()), rule);
         ArchiveViews.ScheduleSpec schedule = schedule(r.schedule());
         try {
             tx.executeWithoutResult(status -> {
                 ArchiveRepository.ConfigRow locked = lock(id);
                 ArchiveRepository.VersionRow draft = draft(id);
-                repository.updateDraft(draft.id(), storage, r.rule(), object.currentVersion(), clock.instant());
+                requireSameSubFolder(draft, subFolder);
+                repository.updateDraft(draft.id(), storage, rule, object.currentVersion(), clock.instant());
                 repository.updateConfig(id, name,
                         schedule == null ? locked.scheduleType() : schedule.type(),
                         schedule == null ? locked.scheduleZone() : schedule.zone(),
-                        locked.scheduleEnabled(), locked.onHold(), clock.instant());
+                        locked.scheduleEnabled(), locked.onHold(), locked.holdReason(), clock.instant());
             });
         } catch (DuplicateKeyException e) {
             throw new ConflictException("a configuration with this name already exists in the environment");
@@ -146,7 +151,7 @@ public class ArchiveConfigService {
                 throw new ConflictException("the configuration already has a draft");
             }
             repository.insertDraft(id, latest.version() + 1, latest.storageLocationId(), latest.rule(),
-                    latest.schemaVersion(), clock.instant());
+                    latest.schemaVersion(), latest.subFolder(), clock.instant());
         });
         return get(id);
     }
@@ -166,7 +171,7 @@ public class ArchiveConfigService {
         CatalogViews.ObjectView object = object(config);
         RegistryRepository.DatabaseRow db = source(object);
         requireReadOnly(db);
-        requireOrganisation(config.environmentId(), draft.rule().scope());
+        requireOrganisation(config.environmentId(), draft.rule());
         storage(draft.storageLocationId());
         ObjectSchema live = liveSchema(db, object.objectName())
                 .orElseThrow(() -> new ConflictException("the object no longer exists in the source database"));
@@ -224,7 +229,7 @@ public class ArchiveConfigService {
             if (r.enabled() && type == null) {
                 throw new UnprocessableException("a schedule type and zone are needed to enable the schedule");
             }
-            repository.updateConfig(id, c.name(), type, zone, r.enabled(), c.onHold(), clock.instant());
+            repository.updateConfig(id, c.name(), type, zone, r.enabled(), c.onHold(), c.holdReason(), clock.instant());
         });
         return get(id);
     }
@@ -233,10 +238,13 @@ public class ArchiveConfigService {
         if (r == null || r.onHold() == null) {
             throw new UnprocessableException("onHold is required");
         }
+        String reason = r.onHold() ? holdReason(r.reason()) : null;
         tx.executeWithoutResult(status -> {
             ArchiveRepository.ConfigRow c = lock(id);
+            // a repeated hold with no reason keeps the reason it has; a release clears it
+            String kept = r.onHold() && reason == null && c.onHold() ? c.holdReason() : reason;
             repository.updateConfig(id, c.name(), c.scheduleType(), c.scheduleZone(), c.scheduleEnabled(),
-                    r.onHold(), clock.instant());
+                    r.onHold(), kept, clock.instant());
         });
         return get(id);
     }
@@ -293,9 +301,13 @@ public class ArchiveConfigService {
         }
     }
 
-    private void requireOrganisation(long environmentId, Scope scope) {
+    private void requireOrganisation(long environmentId, ArchiveViews.RuleSpec rule) {
+        Scope scope = rule.scope();
         OrgRows.BusinessRow business = org.businesses(environmentId).get(scope.businessId());
         requireActive("business", scope.businessId(), business);
+        if (scope.customerId() == null && hasCustomerOwner(rule)) {
+            throw customerUnknown(scope.businessId());
+        }
         if (scope.siteId() != null) {
             OrgRows.SiteRow site = org.sites(environmentId).get(scope.siteId());
             requireActive("site", scope.siteId(), site);
@@ -351,6 +363,96 @@ public class ArchiveConfigService {
         return repository.lockConfig(id).orElseThrow(() -> new NotFoundException("Archive configuration", id));
     }
 
+    /**
+     * The rule with its customer, for create, PUT and preview. The customer is filled in from the synced business when
+     * the request leaves it out; then the rule is refused unless the business is in the synced organisation data, has a
+     * customer, and the customer is that one. Package-private: preview applies the same check to the stored version.
+     * This runs before the transaction and the lock. A sync that changes the business after this check is caught at
+     * activation, which compares the stored customer with the synced business.
+     */
+    ArchiveViews.RuleSpec resolvedCustomer(long environmentId, ArchiveViews.RuleSpec rule) {
+        ArchiveViews.RuleSpec filled = withCustomer(environmentId, rule);
+        Scope scope = filled.scope();
+        if (scope == null || scope.businessId() == null) {
+            return filled; // rules.resolve refuses a rule without a business
+        }
+        OrgRows.BusinessRow business = org.businesses(environmentId).get(scope.businessId());
+        if (business == null) {
+            throw new UnprocessableException("business " + scope.businessId()
+                    + " is not in the synced organisation data (run org sync)");
+        }
+        if (!hasCustomerOwner(filled)) {
+            return filled; // the object has no customer owner: eligibility cannot constrain one
+        }
+        if (scope.customerId() == null) {
+            throw customerUnknown(scope.businessId());
+        }
+        if (!Objects.equals(business.customerId(), scope.customerId())) {
+            throw new UnprocessableException("business " + scope.businessId() + " does not belong to customer "
+                    + scope.customerId());
+        }
+        return filled;
+    }
+
+    /** Whether the object has a customer field to constrain. Objects without one are not filled in or checked. */
+    private static boolean hasCustomerOwner(ArchiveViews.RuleSpec rule) {
+        return rule.ownership() != null && rule.ownership().customerField() != null;
+    }
+
+    private static UnprocessableException customerUnknown(long businessId) {
+        return new UnprocessableException("the customer of business " + businessId
+                + " is not known in the synced organisation data (run org sync, then save again)");
+    }
+
+    /** The customer of the business, filled in from the synced organisation when the request leaves it out. */
+    private ArchiveViews.RuleSpec withCustomer(long environmentId, ArchiveViews.RuleSpec rule) {
+        Scope scope = rule.scope();
+        if (scope == null || scope.customerId() != null || scope.businessId() == null || !hasCustomerOwner(rule)) {
+            return rule;
+        }
+        OrgRows.BusinessRow business = org.businesses(environmentId).get(scope.businessId());
+        if (business == null || business.customerId() == null) {
+            return rule;
+        }
+        return new ArchiveViews.RuleSpec(new Scope(business.customerId(), scope.businessId(), scope.siteId()),
+                rule.ownership(), rule.dateField(), rule.retention(), rule.cutoffZone(), rule.windowLowerBound(),
+                rule.conditions());
+    }
+
+    /**
+     * Null when the request leaves it out; otherwise lower-case segments separated by '/', none starting with '.'.
+     * The same pattern and 60-character limit as archive_config_version_sub_folder_form in V4_1: change both together.
+     */
+    private static String subFolder(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        if (value.length() > 60 || !value.matches("[a-z0-9][a-z0-9._=-]*(/[a-z0-9][a-z0-9._=-]*)*")) {
+            throw new UnprocessableException("sub-folder must be lower-case segments separated by '/' "
+                    + "(letters, digits, . _ = -), 60 characters at most");
+        }
+        return value;
+    }
+
+    /** A version's sub-folder is fixed when the version is created: a request may repeat it, never change it. */
+    private static void requireSameSubFolder(ArchiveRepository.VersionRow draft, String requested) {
+        if (requested != null && !requested.equals(draft.subFolder())) {
+            throw new UnprocessableException("the sub-folder of a version is set when the version is created "
+                    + "and cannot change; create a new version");
+        }
+    }
+
+    private static String holdReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return null;
+        }
+        String stripped = reason.strip();
+        if (stripped.length() > 200) {
+            throw new UnprocessableException("the hold reason is at most 200 characters");
+        }
+        return stripped;
+    }
+
     private ArchiveRepository.VersionRow draft(long configId) {
         return repository.versions(configId).stream().filter(v -> v.status() == ArchiveViews.Status.DRAFT).findFirst()
                 .orElseThrow(() -> new ConflictException("the configuration has no draft; create a new version"));
@@ -370,11 +472,11 @@ public class ArchiveConfigService {
         }).toList();
         return new ArchiveViews.ConfigView(c.id(), c.environmentId(), c.name(), c.dataObjectId(),
                 new ArchiveViews.ScheduleView(c.scheduleEnabled(), c.scheduleType(), c.scheduleZone()), c.onHold(),
-                c.createdAt(), c.updatedAt(), versions);
+                c.holdReason(), c.createdAt(), c.updatedAt(), versions);
     }
 
     private static ArchiveViews.VersionView versionView(ArchiveRepository.VersionRow v, List<String> warnings) {
         return new ArchiveViews.VersionView(v.version(), v.status(), v.storageLocationId(), v.rule(), v.schemaVersion(),
-                warnings, v.createdAt(), v.updatedAt(), v.activatedAt());
+                warnings, v.createdAt(), v.updatedAt(), v.activatedAt(), v.subFolder());
     }
 }

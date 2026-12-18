@@ -364,6 +364,12 @@ class ArchiveConfigApiTest {
         return Map.of("version", latest.get("version").asInt(), "updatedAt", latest.get("updatedAt").asText());
     }
 
+    /** The scope of the latest version's rule, as the API returns it. */
+    private JsonNode draftScope(long id) throws Exception {
+        JsonNode versions = call(HttpMethod.GET, path(id, ""), null, 200).get("versions");
+        return versions.get(versions.size() - 1).get("rule").get("scope");
+    }
+
     private JsonNode activate(long id, int expected) throws Exception {
         return call(HttpMethod.POST, path(id, "/activate"), seen(id), expected);
     }
@@ -420,6 +426,8 @@ class ArchiveConfigApiTest {
         for (String sql : List.of(
                 "UPDATE archive_config_version SET definition = '{}'" + where,
                 "UPDATE archive_config_version SET schema_version = 9" + where,
+                "UPDATE archive_config_version SET sub_folder = 'elsewhere'" + where,
+                "UPDATE archive_config_version SET definition = jsonb_set(definition, '{scope,customerId}', '2')" + where,
                 "UPDATE archive_config_version SET status = 'DRAFT'" + where,
                 "UPDATE archive_config_version SET status = 'INACTIVE', definition = '{}'" + where,
                 "DELETE FROM archive_config_version" + where)) {
@@ -483,13 +491,161 @@ class ArchiveConfigApiTest {
 
     @Test
     void activationChecksTheSyncedOrganisation() throws Exception {
-        assertThat(activationRefusal(Map.of("businessId", 99))).contains("business 99 is not in the synced");
+        assertThat(refusal(with("scope", Map.of("businessId", 99)))).contains("business 99 is not in the synced");
         assertThat(activationRefusal(Map.of("businessId", 12))).contains("business 12 is inactive");
         assertThat(activationRefusal(Map.of("businessId", 11, "siteId", 999))).contains("site 999 is not in the synced");
         assertThat(activationRefusal(Map.of("businessId", 11, "siteId", 113))).contains("site 113 is inactive");
         assertThat(activationRefusal(Map.of("businessId", 11, "siteId", 211))).contains("does not belong to business 11");
-        assertThat(activationRefusal(Map.of("businessId", 11, "customerId", 9))).contains("customer 9 is not in the synced");
-        assertThat(activationRefusal(Map.of("businessId", 11, "customerId", 2))).contains("does not belong to customer 2");
+        assertThat(refusal(with("scope", Map.of("businessId", 11, "customerId", 9))))
+                .contains("business 11 does not belong to customer 9");
+        assertThat(refusal(with("scope", Map.of("businessId", 11, "customerId", 2))))
+                .contains("business 11 does not belong to customer 2");
+    }
+
+    @Test
+    void aBusinessWithoutACustomerIsRefusedOnCreate() throws Exception {
+        business(31, 1, true);
+        jdbc.update("UPDATE org_business SET customer_id = NULL WHERE id = 31");
+        assertThat(refusal(with("scope", Map.of("businessId", 31))))
+                .isEqualTo("the customer of business 31 is not known in the synced organisation data (run org sync, then save again)");
+    }
+
+    @Test
+    void aPutWhoseBusinessHasNoCustomerIsRefused() throws Exception {
+        long id = create(request());
+        jdbc.update("UPDATE org_business SET customer_id = NULL WHERE id = 11");
+        assertThat(call(HttpMethod.PUT, path(id, ""), request(), 422).get("detail").asText())
+                .isEqualTo("the customer of business 11 is not known in the synced organisation data (run org sync, then save again)");
+    }
+
+    @Test
+    void aPutFillsTheCustomerFromTheBusinessAndRefusesAMismatch() throws Exception {
+        long id = create(request());
+        call(HttpMethod.PUT, path(id, ""), with("scope", Map.of("businessId", 21)), 200);
+        assertThat(draftScope(id).get("customerId").asLong()).isEqualTo(2);
+
+        Map<String, Object> mismatch = with("scope", Map.of("businessId", 21, "customerId", 1));
+        assertThat(call(HttpMethod.PUT, path(id, ""), mismatch, 422).get("detail").asText())
+                .isEqualTo("business 21 does not belong to customer 1");
+        assertThat(draftScope(id).get("customerId").asLong()).isEqualTo(2);
+    }
+
+    @Test
+    void aCustomerChangedInTheOrgAfterCreateIsRefusedAtActivation() throws Exception {
+        long id = create(request());
+        jdbc.update("UPDATE org_business SET customer_id = 2 WHERE id = 11");
+        assertThat(activate(id, 422).get("detail").asText()).isEqualTo("business 11 does not belong to customer 1");
+    }
+
+    @Test
+    void anInactiveCustomerIsRefusedAtActivation() throws Exception {
+        long id = create(request());
+        jdbc.update("UPDATE org_customer SET active = false WHERE id = 1");
+        assertThat(activate(id, 422).get("detail").asText()).isEqualTo("customer 1 is inactive");
+    }
+
+    @Test
+    void aDraftSavedWithoutACustomerPreviewsWithTheBusinessCustomerAndAMismatchIsRefused() throws Exception {
+        long id = create(request());
+        jdbc.update("UPDATE archive_config_version SET definition = definition #- '{scope,customerId}' WHERE config_id = ?", id);
+        call(HttpMethod.POST, path(id, "/preview"), null, 200);
+        assertThat(previewed.rule().definition().scope().customerId()).isEqualTo(1L);
+
+        jdbc.update("UPDATE archive_config_version SET definition = jsonb_set(definition, '{scope,customerId}', '2') "
+                + "WHERE config_id = ?", id);
+        assertThat(call(HttpMethod.POST, path(id, "/preview"), null, 422).get("detail").asText())
+                .isEqualTo("business 11 does not belong to customer 2");
+    }
+
+    @Test
+    void theCustomerOfTheBusinessIsFilledInWhenItIsOmitted() throws Exception {
+        long id = create(request());
+        JsonNode scope = call(HttpMethod.GET, path(id, ""), null, 200).get("versions").get(0).get("rule").get("scope");
+        assertThat(scope.hasNonNull("customerId")).as("customerId of rule.scope when the request omits it").isTrue();
+        assertThat(scope.get("customerId").asLong()).isEqualTo(1);
+
+        Map<String, Object> twentyOne = with("scope", Map.of("businessId", 21));
+        twentyOne.put("name", "audit 21");
+        long other = create(twentyOne);
+        JsonNode otherScope = call(HttpMethod.GET, path(other, ""), null, 200).get("versions").get(0).get("rule").get("scope");
+        assertThat(otherScope.get("customerId").asLong()).isEqualTo(2);
+    }
+
+    @Test
+    void activationNeedsTheCustomerOfTheBusinessToBeKnown() throws Exception {
+        business(31, 1, true);
+        Map<String, Object> body = with("scope", Map.of("businessId", 31));
+        body.put("name", "c-" + UUID.randomUUID());
+        long id = create(body);
+        // a draft stored without a customer (saved before the customer rule): the draft is still a DRAFT
+        jdbc.update("UPDATE archive_config_version SET definition = definition #- '{scope,customerId}' WHERE config_id = ?", id);
+        assertThat(activate(id, 422).get("detail").asText())
+                .isEqualTo("the customer of business 31 is not known in the synced organisation data (run org sync, then save again)");
+    }
+
+    @Test
+    void theSubFolderIsWrittenWhenTheVersionIsCreatedAndCannotChangeOnTheDraft() throws Exception {
+        String name = "c-" + UUID.randomUUID();
+        Map<String, Object> body = with("subFolder", "slices/pg");
+        body.put("name", name);
+        long id = create(body);
+        assertThat(call(HttpMethod.GET, path(id, ""), null, 200).get("versions").get(0).get("subFolder").asText())
+                .isEqualTo("slices/pg");
+
+        Map<String, Object> same = with("subFolder", "slices/pg");
+        same.put("name", name);
+        call(HttpMethod.PUT, path(id, ""), same, 200);
+        Map<String, Object> other = with("subFolder", "elsewhere");
+        other.put("name", name);
+        assertThat(call(HttpMethod.PUT, path(id, ""), other, 422).get("detail").asText()).contains("sub-folder");
+        call(HttpMethod.POST, "/api/v1/archive-configs", with("subFolder", "../x"), 422);
+
+        activate(id, 200);
+        call(HttpMethod.POST, path(id, "/versions"), null, 201);
+        assertThat(call(HttpMethod.GET, path(id, ""), null, 200).get("versions").get(1).get("subFolder").asText())
+                .isEqualTo("slices/pg");
+    }
+
+    @Test
+    void theCustomerOfAnActivatedConfigurationCannotBeChanged() throws Exception {
+        long id = create(request());
+        activate(id, 200);
+        call(HttpMethod.POST, path(id, "/versions"), null, 201);
+        Map<String, Object> otherCustomer = request();
+        otherCustomer.put("scope", Map.of("businessId", 11, "customerId", 2));
+        assertThat(call(HttpMethod.PUT, path(id, ""), otherCustomer, 422).get("detail").asText())
+                .isEqualTo("business 11 does not belong to customer 2");
+        assertThat(draftScope(id).get("customerId").asLong()).isEqualTo(1);
+    }
+
+    @Test
+    void aRepeatedHoldKeepsItsReasonUnlessANewOneIsGiven() throws Exception {
+        long id = create(request());
+        call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", true, "reason", "legal hold"), 200);
+        assertThat(call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", true), 200).get("holdReason").asText())
+                .isEqualTo("legal hold");
+        assertThat(call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", true, "reason", "  audit  "), 200)
+                .get("holdReason").asText()).isEqualTo("audit");
+        call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", false), 200);
+        assertThat(call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", true), 200).hasNonNull("holdReason"))
+                .isFalse();
+    }
+
+    @Test
+    void aHoldReasonIsAtMost200CharactersAfterTrimming() throws Exception {
+        long id = create(request());
+        call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", true, "reason", "x".repeat(201)), 422);
+        assertThat(call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", true, "reason", " " + "x".repeat(200) + " "), 200)
+                .get("holdReason").asText()).hasSize(200);
+    }
+
+    @Test
+    void theHoldReasonIsShownWhileOnHoldAndClearedOnRelease() throws Exception {
+        long id = create(request());
+        JsonNode held = call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", true, "reason", "legal hold"), 200);
+        assertThat(held.get("holdReason").asText()).isEqualTo("legal hold");
+        JsonNode released = call(HttpMethod.PUT, path(id, "/hold"), Map.of("onHold", false), 200);
+        assertThat(released.hasNonNull("holdReason")).isFalse();
     }
 
     @Test

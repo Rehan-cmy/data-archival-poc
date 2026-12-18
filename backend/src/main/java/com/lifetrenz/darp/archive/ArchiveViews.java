@@ -41,7 +41,7 @@ public final class ArchiveViews {
     public record ConfigRequest(Long environmentId, String name, Long dataObjectId, Long storageLocationId,
                                 Scope scope, Ownership ownership, DateFieldSpec dateField, Retention retention,
                                 String cutoffZone, Instant windowLowerBound, List<ConditionSpec> conditions,
-                                ScheduleSpec schedule) {
+                                ScheduleSpec schedule, String subFolder) {
         RuleSpec rule() {
             return new RuleSpec(scope, ownership, dateField, retention, cutoffZone, windowLowerBound,
                     conditions == null ? List.of() : conditions);
@@ -55,18 +55,20 @@ public final class ArchiveViews {
     public record ScheduleRequest(Boolean enabled, ScheduleType type, String zone) {
     }
 
-    public record HoldRequest(Boolean onHold) {
+    public record HoldRequest(Boolean onHold, String reason) {
     }
 
     public record ScheduleView(boolean enabled, ScheduleType type, String zone) {
     }
 
     public record VersionView(int version, Status status, long storageLocationId, RuleSpec rule, int schemaVersion,
-                              List<String> warnings, Instant createdAt, Instant updatedAt, Instant activatedAt) {
+                              List<String> warnings, Instant createdAt, Instant updatedAt, Instant activatedAt,
+                              String subFolder) {
     }
 
     public record ConfigView(long id, long environmentId, String name, long dataObjectId, ScheduleView schedule,
-                             boolean onHold, Instant createdAt, Instant updatedAt, List<VersionView> versions) {
+                             boolean onHold, String holdReason, Instant createdAt, Instant updatedAt,
+                             List<VersionView> versions) {
     }
 
     public record MonthCount(String month, long count) {

@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
@@ -131,13 +132,17 @@ class ArchivePreviewFixtureTest {
         return json.readTree(r.getBody()).get("id").asLong();
     }
 
-    private long createConfig(long env, long object, Map<String, Object> rule) throws Exception {
+    private Map<String, Object> configBody(long env, long object, Map<String, Object> rule) throws Exception {
         Map<String, Object> body = new java.util.LinkedHashMap<>(rule);
         body.put("environmentId", env);
         body.put("name", "it-" + UUID.randomUUID());
         body.put("dataObjectId", object);
         body.put("storageLocationId", idByName("/api/v1/storage-locations", "name", "local-default"));
-        return call(HttpMethod.POST, "/api/v1/archive-configs", body, 201).get("id").asLong();
+        return body;
+    }
+
+    private long createConfig(long env, long object, Map<String, Object> rule) throws Exception {
+        return call(HttpMethod.POST, "/api/v1/archive-configs", configBody(env, object, rule), 201).get("id").asLong();
     }
 
     private static Map<String, Object> auditRule(Map<String, Object> scope) {
@@ -171,7 +176,8 @@ class ArchivePreviewFixtureTest {
     @Test
     void p_ac_04_businessElevenPreviewCountsEqualIndependentSql() throws Exception {
         long env = environment();
-        long config = createConfig(env, register(env, "ipd-service", "activity_audit"), auditRule(Map.of("businessId", 11)));
+        long config = createConfig(env, register(env, "ipd-service", "activity_audit"),
+                auditRule(Map.of("businessId", 11, "customerId", 1)));
 
         JsonNode p = preview(config);
 
@@ -179,7 +185,7 @@ class ArchivePreviewFixtureTest {
         try (Connection c = source(); Statement s = c.createStatement()) {
             long eligible;
             try (ResultSet rs = s.executeQuery("select count(*), min(activity_timestamp), max(activity_timestamp)"
-                    + " from activity_audit where " + old + " and customer_business_id = 11")) {
+                    + " from activity_audit where " + old + " and customer_business_id = 11 and customer_id = 1")) {
                 rs.next();
                 eligible = rs.getLong(1);
                 assertThat(p.get("eligible").asLong()).isEqualTo(eligible);
@@ -189,14 +195,19 @@ class ArchivePreviewFixtureTest {
                         .isEqualTo(rs.getObject(3, LocalDateTime.class).toInstant(ZoneOffset.UTC));
             }
             assertThat(eligible).isPositive();
+            // unresolved: each owner is missing or matches, and at least one is missing (customer 1, business 11)
+            long unresolved;
             try (ResultSet rs = s.executeQuery("select count(*) from activity_audit where " + old
-                    + " and customer_business_id is null")) {
+                    + " and (customer_business_id is null or customer_business_id = 11)"
+                    + " and (customer_id is null or customer_id = 1)"
+                    + " and (customer_business_id is null or customer_id is null)")) {
                 rs.next();
-                assertThat(rs.getLong(1)).isPositive();
-                assertThat(p.get("unresolvedScope").asLong()).isEqualTo(rs.getLong(1));
+                unresolved = rs.getLong(1);
+                assertThat(unresolved).isPositive();
+                assertThat(p.get("unresolvedScope").asLong()).isEqualTo(unresolved);
             }
             try (ResultSet rs = s.executeQuery("select to_char(activity_timestamp, 'YYYY-MM'), count(*) from activity_audit"
-                    + " where " + old + " and customer_business_id = 11 group by 1 order by 1")) {
+                    + " where " + old + " and customer_business_id = 11 and customer_id = 1 group by 1 order by 1")) {
                 int i = 0;
                 for (; rs.next(); i++) {
                     assertThat(p.get("histogramByMonth").get(i).get("month").asText()).isEqualTo(rs.getString(1));
@@ -204,7 +215,20 @@ class ArchivePreviewFixtureTest {
                 }
                 assertThat(p.get("histogramByMonth")).hasSize(i);
             }
-            System.out.println("T07 P-AC-04: eligible=" + eligible + " unresolved=" + p.get("unresolvedScope").asLong()
+            long oldEligible;
+            long oldUnresolved;
+            try (ResultSet rs = s.executeQuery("select count(*) from activity_audit where " + old
+                    + " and customer_business_id = 11")) {
+                rs.next();
+                oldEligible = rs.getLong(1);
+            }
+            try (ResultSet rs = s.executeQuery("select count(*) from activity_audit where " + old
+                    + " and customer_business_id is null")) {
+                rs.next();
+                oldUnresolved = rs.getLong(1);
+            }
+            System.out.println("T07b P-AC-04: before the customer rule eligible=" + oldEligible + " unresolved="
+                    + oldUnresolved + "; with customer 1 eligible=" + eligible + " unresolved=" + unresolved
                     + " (counts only)");
         }
         assertThat(p.get("estimatedBytes").asLong()).isPositive();
@@ -212,10 +236,40 @@ class ArchivePreviewFixtureTest {
     }
 
     @Test
+    void aCustomerOtherThanTheBusinessesIsRefusedOnCreate() throws Exception {
+        long env = environment();
+        long object = register(env, "ipd-service", "activity_audit");
+        JsonNode refused = call(HttpMethod.POST, "/api/v1/archive-configs",
+                configBody(env, object, auditRule(Map.of("businessId", 11, "customerId", 2))), 422);
+        assertThat(refused.get("detail").asText()).isEqualTo("business 11 does not belong to customer 2");
+    }
+
+    @Test
+    void aScopeOfCustomerTwoOnItsOwnBusinessPreviewsAsCustomerTwo() throws Exception {
+        long env = environment();
+        long config = createConfig(env, register(env, "ipd-service", "activity_audit"),
+                auditRule(Map.of("businessId", 21, "customerId", 2)));
+
+        JsonNode p = preview(config);
+
+        String old = "activity_timestamp < date_trunc('day', now() at time zone 'utc') - interval '180 days'";
+        try (Connection c = source(); Statement s = c.createStatement()) {
+            long forCustomerTwo;
+            try (ResultSet rs = s.executeQuery("select count(*) from activity_audit where " + old
+                    + " and customer_business_id = 21 and customer_id = 2")) {
+                rs.next();
+                forCustomerTwo = rs.getLong(1);
+            }
+            assertThat(forCustomerTwo).isPositive();
+            assertThat(p.get("eligible").asLong()).isEqualTo(forCustomerTwo);
+        }
+    }
+
+    @Test
     void p_ac_05_mongoBusinessElevenSiteOneElevenPreviewCountsEqualCountDocuments() throws Exception {
         long env = environment();
         long config = createConfig(env, register(env, "ipd-clinical", "api_audit_log"), Map.of(
-                "scope", Map.of("businessId", 11, "siteId", 111),
+                "scope", Map.of("businessId", 11, "siteId", 111, "customerId", 1),
                 "ownership", Map.of("customerField", "customerId", "businessField", "customerBusinessId", "siteField", "siteId"),
                 "dateField", Map.of("name", "timestamp", "type", "INSTANT"),
                 "retention", Map.of("amount", 180, "unit", "DAYS"),
@@ -231,25 +285,37 @@ class ArchivePreviewFixtureTest {
                 + "@127.0.0.1:57017/?replicaSet=rs0&authSource=admin")) {
             var logs = mongo.getDatabase("LTHS-IPD-CLINICAL").getCollection("api_audit_log");
             // Int32 (BSON type 16) and Int64 (18) business ids are counted apart: both must be in the preview
-            long int32 = logs.countDocuments(and(old, new Document("customerBusinessId", new Document("$type", 16)),
-                    new Document("customerBusinessId", 11), new Document("siteId", 111)));
-            long int64 = logs.countDocuments(and(old, new Document("customerBusinessId", new Document("$type", 18)),
-                    new Document("customerBusinessId", 11), new Document("siteId", 111)));
-            long unresolved = logs.countDocuments(and(old, new Document("customerBusinessId", 11), noSite))
-                    + logs.countDocuments(and(old, noBusiness,
-                    new Document("$or", List.of(new Document("siteId", 111), noSite))));
-            assertThat(int32).isPositive();
-            assertThat(int64).isPositive();
+            Document oneSite = new Document("siteId", 111);
+            Document oneCustomer = new Document("customerId", 1);
+            Document int32 = new Document("customerBusinessId", new Document("$type", 16));
+            Document int64 = new Document("customerBusinessId", new Document("$type", 18));
+            // before the customer rule: business 11 and site 111, whatever the customer
+            long oldEligible = logs.countDocuments(and(old, int32, new Document("customerBusinessId", 11), oneSite))
+                    + logs.countDocuments(and(old, int64, new Document("customerBusinessId", 11), oneSite));
+            long oldUnresolved = logs.countDocuments(and(old, new Document("customerBusinessId", 11), noSite))
+                    + logs.countDocuments(and(old, noBusiness, new Document("$or", List.of(oneSite, noSite))));
+            // with customer 1: eligible needs all three owners to match; unresolved is every record where each owner
+            // is missing or matches and one is missing, so it is the matchable records less the eligible ones
+            long int32Count = logs.countDocuments(and(old, int32, new Document("customerBusinessId", 11), oneSite, oneCustomer));
+            long int64Count = logs.countDocuments(and(old, int64, new Document("customerBusinessId", 11), oneSite, oneCustomer));
+            long matchable = logs.countDocuments(and(old,
+                    new Document("customerId", new Document("$in", Arrays.asList(1, null))),
+                    new Document("customerBusinessId", new Document("$in", Arrays.asList(11, null))),
+                    new Document("siteId", new Document("$in", Arrays.asList(111, null)))));
+            long unresolved = matchable - int32Count - int64Count;
+            assertThat(int32Count).isPositive();
+            assertThat(int64Count).isPositive();
             assertThat(unresolved).isPositive();
-            assertThat(p.get("eligible").asLong()).isEqualTo(int32 + int64);
+            assertThat(p.get("eligible").asLong()).isEqualTo(int32Count + int64Count);
             assertThat(p.get("unresolvedScope").asLong()).isEqualTo(unresolved);
             long histogram = 0;
             for (JsonNode month : p.get("histogramByMonth")) {
                 histogram += month.get("count").asLong();
             }
-            assertThat(histogram).isEqualTo(int32 + int64);
-            System.out.println("T07 P-AC-05: eligible=" + (int32 + int64) + " (int32=" + int32 + ", int64=" + int64
-                    + ") unresolved=" + unresolved + " (counts only)");
+            assertThat(histogram).isEqualTo(int32Count + int64Count);
+            System.out.println("T07b P-AC-05: before the customer rule eligible=" + oldEligible + " unresolved="
+                    + oldUnresolved + "; with customer 1 eligible=" + (int32Count + int64Count) + " (int32="
+                    + int32Count + ", int64=" + int64Count + ") unresolved=" + unresolved + " (counts only)");
         }
         assertThat(p.get("estimatedBytes").asLong()).isPositive();
     }

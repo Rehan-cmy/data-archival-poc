@@ -74,7 +74,8 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     ProblemDetail unexpected(Exception e) {
-        LOG.error("Unhandled error ({})", e.getClass().getName());
+        // the exception goes to the log with its stack trace; the request body never does
+        LOG.error("Unhandled error ({})", e.getClass().getName(), e);
         ProblemDetail p = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected server error");
         p.setTitle("Internal Server Error");
         return p;

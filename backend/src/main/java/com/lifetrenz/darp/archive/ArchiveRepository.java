@@ -17,16 +17,17 @@ import org.springframework.stereotype.Repository;
 public class ArchiveRepository {
 
     record ConfigRow(long id, long environmentId, String name, long dataObjectId, ArchiveViews.ScheduleType scheduleType,
-                     String scheduleZone, boolean scheduleEnabled, boolean onHold, Instant createdAt, Instant updatedAt) {
+                     String scheduleZone, boolean scheduleEnabled, boolean onHold, String holdReason, Instant createdAt,
+                     Instant updatedAt) {
     }
 
     record VersionRow(long id, int version, ArchiveViews.Status status, long storageLocationId,
                       ArchiveViews.RuleSpec rule, int schemaVersion, Instant createdAt, Instant updatedAt,
-                      Instant activatedAt) {
+                      Instant activatedAt, String subFolder) {
     }
 
     private static final String CONFIG_SELECT = "SELECT id, environment_id, name, data_object_id, schedule_type, "
-            + "schedule_zone, schedule_enabled, on_hold, created_at, updated_at FROM archive_config ";
+            + "schedule_zone, schedule_enabled, on_hold, hold_reason, created_at, updated_at FROM archive_config ";
 
     private final JdbcClient jdbc;
     private final ObjectMapper json;
@@ -61,18 +62,19 @@ public class ArchiveRepository {
     }
 
     void updateConfig(long id, String name, ArchiveViews.ScheduleType type, String zone, boolean enabled,
-                      boolean onHold, Instant now) {
+                      boolean onHold, String holdReason, Instant now) {
         jdbc.sql("""
                 UPDATE archive_config SET name = :n, schedule_type = :st, schedule_zone = :sz, schedule_enabled = :en,
-                       on_hold = :h, updated_at = :t WHERE id = :id""")
+                       on_hold = :h, hold_reason = :hr, updated_at = :t WHERE id = :id""")
                 .param("n", name).param("st", type == null ? null : type.name()).param("sz", zone)
-                .param("en", enabled).param("h", onHold).param("t", ts(now)).param("id", id).update();
+                .param("en", enabled).param("h", onHold).param("hr", holdReason)
+                .param("t", ts(now)).param("id", id).update();
     }
 
     List<VersionRow> versions(long configId) {
         return jdbc.sql("""
                 SELECT id, version, status, storage_location_id, definition::text AS definition, schema_version,
-                       created_at, updated_at, activated_at
+                       created_at, updated_at, activated_at, sub_folder
                 FROM archive_config_version WHERE config_id = :c ORDER BY version""")
                 .param("c", configId)
                 .query((rs, n) -> {
@@ -82,18 +84,20 @@ public class ArchiveRepository {
                             read(rs.getString("definition")), rs.getInt("schema_version"),
                             rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                             rs.getObject("updated_at", OffsetDateTime.class).toInstant(),
-                            activated == null ? null : activated.toInstant());
+                            activated == null ? null : activated.toInstant(), rs.getString("sub_folder"));
                 }).list();
     }
 
+    /** The sub-folder is written here only: a version's sub-folder is fixed when the version is created. */
     void insertDraft(long configId, int version, long storageLocationId, ArchiveViews.RuleSpec rule,
-                     int schemaVersion, Instant now) {
+                     int schemaVersion, String subFolder, Instant now) {
         jdbc.sql("""
                 INSERT INTO archive_config_version
-                       (config_id, version, status, storage_location_id, definition, schema_version, created_at, updated_at)
-                VALUES (:c, :v, 'DRAFT', :s, CAST(:d AS jsonb), :sv, :t, :t)""")
+                       (config_id, version, status, storage_location_id, definition, schema_version, sub_folder,
+                        created_at, updated_at)
+                VALUES (:c, :v, 'DRAFT', :s, CAST(:d AS jsonb), :sv, :f, :t, :t)""")
                 .param("c", configId).param("v", version).param("s", storageLocationId).param("d", write(rule))
-                .param("sv", schemaVersion).param("t", ts(now)).update();
+                .param("sv", schemaVersion).param("f", subFolder).param("t", ts(now)).update();
     }
 
     void updateDraft(long versionId, long storageLocationId, ArchiveViews.RuleSpec rule, int schemaVersion, Instant now) {
@@ -123,6 +127,7 @@ public class ArchiveRepository {
         return new ConfigRow(rs.getLong("id"), rs.getLong("environment_id"), rs.getString("name"),
                 rs.getLong("data_object_id"), type == null ? null : ArchiveViews.ScheduleType.valueOf(type),
                 rs.getString("schedule_zone"), rs.getBoolean("schedule_enabled"), rs.getBoolean("on_hold"),
+                rs.getString("hold_reason"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(),
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant());
     }
